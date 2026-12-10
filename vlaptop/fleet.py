@@ -153,7 +153,8 @@ class Fleet:
 def main():
     os.umask(0o077)
     fleet=Fleet(os.environ.get("VLAPTOP_FLEET_DIR","fleet-data"),os.environ["VLAPTOP_ADMIN_TOKEN"])
-    server(fleet,int(os.environ.get("VLAPTOP_PORT","8790"))).serve_forever()
+    portal=(Path(__file__).parent/"portal.html").read_text(encoding="utf-8")
+    server(fleet,int(os.environ.get("VLAPTOP_PORT","8790")),portal=portal).serve_forever()
 
 if __name__=="__main__":
     main()

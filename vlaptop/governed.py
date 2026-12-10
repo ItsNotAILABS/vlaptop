@@ -191,9 +191,21 @@ class GovernedKernel:
             return status, {**result, "receipt": receipt}
 
 
-def server(kernel, port=8789):
+def server(kernel, port=8789, *, portal=None):
     class Handler(BaseHTTPRequestHandler):
         def handle_request(self):
+            self.connection.settimeout(10)
+            if portal is not None and self.command == 'GET' and self.path == '/':
+                raw = portal.encode('utf-8')
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Referrer-Policy', 'no-referrer')
+                self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+                self.send_header('Content-Length', str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
             try:
                 size = int(self.headers.get("Content-Length", "0"))
                 if size < 0 or size > MAX_BODY:
