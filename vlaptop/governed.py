@@ -156,6 +156,13 @@ class GovernedKernel:
         read = hmac.compare_digest(token.encode(), self.observer.encode())
         if not (op or read):
             return 401, {"ok": False, "error": "authentication required"}
+        return self.dispatch_role(method, target, body, "operator" if op else "observer")
+
+    def dispatch_role(self, method, target, body, role):
+        path = urlsplit(target).path
+        if role not in ("operator", "observer"):
+            return 403, {"ok": False, "error": "unknown role"}
+        op = role == "operator"
         if not op and (method, path) not in READ:
             return 403, {"ok": False, "error": "observer is read-only"}
         if body.get("which") not in (None, "machine", "desktop"):
