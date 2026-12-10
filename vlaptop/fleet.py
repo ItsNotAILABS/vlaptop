@@ -43,13 +43,13 @@ class Fleet:
         self.db_path = self.root / "fleet.sqlite3"
         self.lock = threading.RLock()
         self.seats = {}
-        self.rate = {}
         with self.db() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS seats(id TEXT PRIMARY KEY, name TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS grants(id TEXT PRIMARY KEY, seat TEXT NOT NULL REFERENCES seats(id),
                     principal TEXT NOT NULL, role TEXT NOT NULL, digest TEXT UNIQUE NOT NULL,
                     expires INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS usage(grant_id TEXT PRIMARY KEY, minute INTEGER NOT NULL, count INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, time INTEGER NOT NULL,
                     action TEXT NOT NULL, subject TEXT NOT NULL, outcome TEXT NOT NULL);
             """)
@@ -127,13 +127,13 @@ class Fleet:
                 return err(401,"invalid or expired credential")
             ident,seat,principal,role = grant
             minute = int(time.time())//60
-            prev,count = self.rate.get(ident,(minute,0))
-            count = count+1 if prev==minute else 1
-            self.rate[ident]=(minute,count)
-            if len(self.rate)>MAX_SEATS*MAX_GRANTS*2:
-                self.rate={k:v for k,v in self.rate.items() if v[0]==minute}
-            if count>120:
-                return err(429,"request quota exceeded")
+            with self.db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                prev = db.execute("SELECT minute,count FROM usage WHERE grant_id=?", (ident,)).fetchone()
+                count = prev[1]+1 if prev and prev[0]==minute else 1
+                if count>120:
+                    return err(429,"request quota exceeded")
+                db.execute("INSERT INTO usage VALUES(?,?,?) ON CONFLICT(grant_id) DO UPDATE SET minute=excluded.minute,count=excluded.count", (ident,minute,count))
             if method=="GET" and path=="/v2/session":
                 return 200,{"ok":True,"seat":seat,"principal":principal,"role":role}
             if (method,path) not in ROUTES:
@@ -147,7 +147,14 @@ class Fleet:
             # Client cannot set agent identity to another principal.
             if path=="/v1/screen/embody":
                 body={**body,"agent":principal}
-            status,result=self.seats[seat].dispatch_role(method,target,body,role)
+            kernel=self.seats[seat]
+            if method=="POST" and path=="/v1/vcomp/memory":
+                with sqlite3.connect(kernel.board.path) as db:
+                    if db.execute("SELECT count(*) FROM notes").fetchone()[0]>=2000:
+                        return err(429,"seat memory limit reached")
+            status,result=kernel.dispatch_role(method,target,body,role)
+            with self.db() as db:
+                self.audit(db,"request:"+method+":"+path,ident,str(status)+":"+str(bool(result.get("ok"))))
             return status,{**result,"seat":seat,"principal":principal}
 
 def main():
