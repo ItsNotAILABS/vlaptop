@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .governed import GovernedKernel, server
+from .governed import DURABLE_MUTATIONS, OPERATION_PATH, GovernedKernel, server
 
 MAX_SEATS = 128
 MAX_GRANTS = 32
@@ -20,11 +20,12 @@ MAX_TTL = 7 * 86400
 SAFE = re.compile(r"^[a-zA-Z0-9_.-]{1,64}$")
 ROUTES = {
     ("GET", "/health"), ("GET", "/v1/screen/kernel"),
+    ("GET", OPERATION_PATH),
     ("GET", "/v1/screen/hardware"), ("GET", "/v1/vcomp"),
     ("GET", "/v1/vcomp/memory"), ("POST", "/v1/vcomp/memory"),
     ("POST", "/v1/screen/see"), ("POST", "/v1/vcomp/sense"),
     ("POST", "/v1/screen/touch"), ("POST", "/v1/screen/type"),
-    ("POST", "/v1/screen/click"), ("POST", "/v1/screen/embody"),
+    ("POST", "/v2/seat/control"), ("POST", "/v1/screen/click"), ("POST", "/v1/screen/embody"),
 }
 
 def hash_token(token):
@@ -121,11 +122,11 @@ class Fleet:
                     return err(403,"admin required")
                 return self.admin_dispatch(method,path,body)
             with self.db() as db:
-                grant = db.execute("SELECT id,seat,principal,role FROM grants WHERE digest=? AND revoked=0 AND expires>?",
+                grant = db.execute("SELECT id,seat,principal,role,expires FROM grants WHERE digest=? AND revoked=0 AND expires>?",
                                    (digest,int(time.time()))).fetchone()
             if grant is None:
                 return err(401,"invalid or expired credential")
-            ident,seat,principal,role = grant
+            ident,seat,principal,role,expires = grant
             minute = int(time.time())//60
             prev,count = self.rate.get(ident,(minute,0))
             count = count+1 if prev==minute else 1
@@ -135,7 +136,7 @@ class Fleet:
             if count>120:
                 return err(429,"request quota exceeded")
             if method=="GET" and path=="/v2/session":
-                return 200,{"ok":True,"seat":seat,"principal":principal,"role":role}
+                return 200,{"ok":True,"seat":seat,"principal":principal,"role":role,"expires":expires,"surface":"virtual-framebuffer","execution":"disabled","native_desktop":False}
             if (method,path) not in ROUTES:
                 return err(403,"route unavailable in shared fleet")
             if body.get("submit") or body.get("which") not in (None,"machine","desktop"):
@@ -147,7 +148,8 @@ class Fleet:
             # Client cannot set agent identity to another principal.
             if path=="/v1/screen/embody":
                 body={**body,"agent":principal}
-            status,result=self.seats[seat].dispatch_role(method,target,body,role)
+            status,result=self.seats[seat].dispatch_role(method,target,body,role,
+                scope="fleet:"+principal, mutation_paths=DURABLE_MUTATIONS & {p for m,p in ROUTES if m == "POST"})
             return status,{**result,"seat":seat,"principal":principal}
 
 def main():

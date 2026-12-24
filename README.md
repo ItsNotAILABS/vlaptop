@@ -88,3 +88,21 @@ Auth: same-origin cookie, LAN, or a Pocket session. Hostname is not authority.
 ## License
 
 MIT. Inventor: Alfredo Medina / ItsNotAI Labs.
+
+## Governed action recovery
+
+On the authenticated [governed seat](PRODUCTION.md) and [Fleet](FLEET.md)
+hosts, agents can retain an operation ID before mutation and recover its
+original receipt after a lost response or restart. For example,
+`pc.remember("saved checkpoint", operation_id=checkpoint_id)` and
+`pc.operation(checkpoint_id)`. An uncertain operation cannot be silently
+replayed. This is an opt-in governed-host extension, not a change to the
+legacy screen kernel or a guarantee of exactly-once external execution.
+
+### Shared Fleet operator portal
+The operator portal now supports cursor movement, editor text selection and
+navigation, console scrolling, and durable action recovery from a phone or
+desktop browser. Fleet grants are seat-scoped and time-limited; observer
+grants cannot change seat state. This is a virtual framebuffer workspace,
+not a native OS desktop. Native device control remains separate in the
+standalone/Pocket host. See [production controls](PRODUCTION.md#virtual-workstation-input).

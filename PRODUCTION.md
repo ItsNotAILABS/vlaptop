@@ -10,6 +10,122 @@ python -m vlaptop.governed
 ```
 Loopback port 8789. Existing Screen/Laptop clients accept bearer tokens. Observer can capture virtual pixels, sense, and read notes; operator can mutate state. No native desktop. The legacy 8788 host is unchanged and must not be exposed or used for untrusted execution.
 
-Execution is disabled unless VLAPTOP_CONTAINER_IMAGE is an operator-approved, locally available Linux image pinned by SHA256 digest. Each command starts a fresh constrained Docker container without network or host mounts. This is NOT a hypervisor or a security certification; use a dedicated rootless container host, patched kernel and independent isolation tests. No persistent container filesystem yet. Do not use a shared production Docker daemon. SQLite saves board state and notes; one process per seat DB, restrict file permissions, back up offline. Receipts hash results, not a tamper-proof log; denied requests are not yet persisted. Crash between command and receipt remains possible. No autonomous replay.
+Execution is disabled unless VLAPTOP_CONTAINER_IMAGE is an operator-approved, locally available Linux image pinned by SHA256 digest. Each command starts a fresh constrained Docker container without network or host mounts. This is NOT a hypervisor or a security certification; use a dedicated rootless container host, patched kernel and independent isolation tests. No persistent container filesystem yet. Do not use a shared production Docker daemon. SQLite saves board state and notes; one process per seat DB, restrict file permissions, back up offline. Receipts hash results, not a tamper-proof log; denied requests are not yet persisted. Crash between command and receipt remains possible. Unkeyed requests have no durable intent; keyed requests report ambiguity as documented below. No autonomous replay.
 
 Run: python -m pytest -q. Real Docker execution needs a separate host certification. NOVA should use only the observer credential. Never expose tokens in frontend code.
+
+## Recoverable action receipts (review increment)
+
+The governed host advertises an opt-in `vlaptop.operation.v1` contract through
+`GET /v1/screen/kernel`. A caller must save an operation ID before dispatch,
+send it as `operation_id` on an advertised mutation, and keep that exact ID
+and request for recovery. The SDK checks the host's advertised capability so
+it will not send a supposedly idempotent mutation to the old standalone host.
+
+```python
+from uuid import uuid4
+from vlaptop import Screen, NetworkError, HostError
+
+pc = Screen("http://127.0.0.1:8789", token=operator_token)
+operation_id = uuid4().hex  # persist in the caller's own task checkpoint first
+try:
+    receipt = pc.type("one mutation", click_first=False, operation_id=operation_id)
+except (NetworkError, HostError):
+    recovered = pc.operation(operation_id)  # authenticated query with the SAME ID
+    # committed -> recovered["response"] is the original response/receipt
+    # uncertain -> reconcile outside the host; never blindly repeat
+```
+
+The service durably reserves the operation ID and request hash **before** invoking
+the action. Local board state, notes, original HTTP response and receipt then
+commit together in SQLite. A repeated same-ID/same-request returns its original
+response and receipt. A different request using the same ID is refused. An
+interrupted reservation with no final commit is reported as `uncertain` and
+cannot be replayed through that ID. This is not exactly-once external execution:
+a container process or other external side effect may already have run. Never
+issue a fresh ID merely to work around an ambiguous result; reconcile and let an
+authorized operator decide. A `committed` operation means the response was
+durably recorded, not necessarily successful: inspect its `ok` result and
+receipt.
+
+The operation key scope is one seat and operator authority; in Fleet it is
+the admin-assigned principal within a seat. New valid grants for that same
+principal can recover receipts. Observer, revoked, and other-principal
+credentials cannot retrieve them. The existing read/write roles remain unchanged.
+Request IDs are 1–128 ASCII letters, digits, dots, underscores, colons or dashes.
+The journal admits 2,048 IDs per seat and does not evict them silently; reaching
+the cap refuses new keyed operations while prior receipts remain recoverable.
+Plan an operator-controlled archival/tombstone policy before a high-volume
+release. Do not delete deduplication records to regain capacity. Older unkeyed
+mutations still work but have no retry guarantee. No multi-process seat writer
+certification, live container isolation, external transaction idempotency,
+tamper-resistant audit, or public production readiness is claimed.
+
+### Portal recovery follow-up
+The operator portal retains the opaque pending operation ID and blocks new
+mutations after a lost or ambiguous acknowledgement. A committed receipt can
+unlock the same tab, but an unresolved record cannot be replayed. Authenticated
+operators can discover their own last 20 operation metadata rows via
+`GET /v1/vcomp/operation?recent=1`, with the latest unresolved ID returned
+separately even if older than the list. The scope is the authorized seat and
+principal; no response payloads, tokens, or note text are in this list.
+A fresh authenticated portal uses discovery to recover the latest receipt.
+This is not a cross-browser distributed exactly-once guarantee: a request
+lost before the server records it is only known to the originating session.
+Do not generate replacement IDs for unresolved operations.
+
+### Phone screen/control review increment
+
+The private Fleet portal now offers on-demand screen captures plus an opt-in
+Live view (one authenticated JPEG request after each 1.5-second interval;
+never overlaps another UI API request). The poll pauses while the tab is
+hidden or the seat is disconnected. Polling is off by default. The browser
+displays the returned frame geometry, updates timestamp after successful
+image decode, and disables touch after a failed refresh until a new frame is
+decoded. Expand screen uses browser fullscreen when available, or a local
+expanded panel (Safari fallback). Text input supports the phone Enter/send
+key but never submits commands; the existing durable receipt gating remains
+unchanged. Operators may tap the displayed image; observer seats may view and
+refresh, not mutate. Touch coordinates are normalized against the rendered
+image content area (excluding its border). The screen is the 320×184 software
+framebuffer; it is not a native OS desktop, camera, WebRTC streaming, or a
+physical phone screen. No host shell, live wallet, or production network
+exposure is enabled by this patch. An independent browser/device certification
+and a secure paired transport are required before remote access from a phone.
+
+Run `node tests/portal_mobile_fixture.cjs` for JS behavior fixtures, and
+`python -m pytest tests/test_mobile_frame.py -q` for real authenticated loopback
+JPEG/touch/type tests. The latter captures a synthetic frame to the test temp
+directory. Real browser smoke still requires working Chromium.
+
+### Virtual workstation input
+
+The shared Fleet portal exposes authenticated virtual-seat controls. It is not
+a remote desktop service: neither a native OS desktop nor host shell is
+available in Fleet. Standalone Screen Kernel/Pocket remain separate host
+surfaces. Operator grants enable editor/console focus, cursor movement, drag
+selection within the editor, bounded scrolling of console history, keyboard
+navigation/editing, and text input. Observer grants see frames and memory only.
+Session identity and expiry come from the grant, never from a client-chosen seat.
+The pointer and editor selection persist in the seat database; old databases
+default selection to the end of the saved text. All new control mutations
+require durable operation identifiers and reuse existing receipt recovery.
+There is no arbitrary key sequence, native mouse injection, or command launch
+through the new route.
+
+`POST /v2/seat/control` uses a seat operator grant and an `operation_id`.
+Accepted bodies (plus operation ID) are:
+- `{"action":"move","nx":0.5,"ny":0.2}` (normalised 0 <= x,y < 1)
+- `{"action":"select","nx":0.04,"ny":0.22,"end_nx":0.10,"end_ny":0.22}` (both points within the virtual editor)
+- `{"action":"scroll","lines":5}` (signed integer magnitude 1–20)
+- `{"action":"focus","target":"Field"}` (Field or Console)
+- `{"action":"key","key":"Backspace"}` (ArrowLeft, ArrowRight, Home, End,
+  Backspace, Delete, SelectAll, Escape, Tab; no Enter execution)
+The response includes workspace state and durable receipt. Read
+`POST /v1/vcomp/sense` to inspect supported controls and current editor state.
+Recover uncertain actions with the existing operation-status route; never
+retry with a new identity until the outcome is known.
+
+Virtual editor is bounded to 180 characters, console history to 800, and
+glyph rendering remains the existing virtual framebuffer font. Desktop and
+390px touch-emulated phone browser tests exercise the same local host.
