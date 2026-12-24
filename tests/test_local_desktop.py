@@ -13,11 +13,23 @@ OP="operator-"+"x"*40
 OBS="observer-"+"y"*40
 
 class Fixture:
+    capabilities=("tap","move","drag","scroll","write")
+    def focus_identity(self): return self.focus
+    def target_allows(self,target,points):
+        return target is not None and self.focus==target and all(x<self.allowed_x for x,y in points)
+    def perform_bound(self,target,action,points,lines,text):
+        if not self.target_allows(target,points):raise RuntimeError("focus changed")
+        args=[v for p in points for v in p]
+        if action=="scroll":args.append(lines)
+        elif action=="write":args.append(text)
+        getattr(self,action)(*args)
     def __init__(self):
         self.geom={"x":-16,"y":2,"w":320,"h":184}
         self.actions=[]
         self.color=40
         self.fail=False
+        self.focus=(101,102,201,301,401)
+        self.allowed_x=1000
     def bounds(self):return dict(self.geom)
     def capture(self,geom,max_w):
         assert geom==self.geom
@@ -103,3 +115,69 @@ def test_owner_native_startup_default_and_no_linux_fallback(monkeypatch):
         monkeypatch.setenv("VLAPTOP_ENABLE_OWNER_LOCAL_DESKTOP","YES")
         with pytest.raises(SystemExit,match="requires Windows"):
             main()
+
+
+def test_focus_target_unchanged_pixels_and_target_boundary(tmp_path):
+    d=Fixture();host=LocalDesktop(d,tmp_path/"focus.db",OP,OBS)
+    def frame():
+        return host.dispatch("POST","/v2/local/frame",{},OP)[1]
+    def act(frame_id,ident,action="write",**kw):
+        return host.dispatch("POST","/v2/local/control",{"operation_id":ident,"surface":SURFACE,
+            "frame_id":frame_id,"action":action,**kw},OP)
+    f=frame();assert f["input_available"] and "target" not in f
+    d.focus=(101,999,201,301,401)
+    status,r=act(f["frame_id"],"changed",text="do not type")
+    assert status==409 and r["not_started"] and d.actions==[]
+    f=frame();d.focus=(101,999,201,301,402) # same PID, recycled process
+    assert act(f["frame_id"],"recycled",text="do not type")[0]==409 and d.actions==[]
+    d.focus=None;f=frame();assert not f["input_available"]
+    assert act(f["frame_id"],"no-focus",text="do not type")[0]==409
+    d.focus=(101,102,201,301,401);f=frame();d.allowed_x=10
+    assert act(f["frame_id"],"other-window","tap",nx=.8,ny=.4)[0]==409 and not d.actions
+    f=frame();assert act(f["frame_id"],"drag-out","drag",nx=.05,ny=.4,end_nx=.8,end_ny=.4)[0]==409
+    d.allowed_x=1000;f=frame()
+    assert act(f["frame_id"],"valid",text="literal")[1]["receipt"]["approved_focus_bound"]
+    assert d.actions==[("write","literal")]
+
+def test_focus_change_after_intent_never_replayed(tmp_path):
+    d=Fixture();host=LocalDesktop(d,tmp_path/"intent.db",OP,OBS)
+    f=host.dispatch("POST","/v2/local/frame",{},OP)[1]
+    body={"operation_id":"race","surface":SURFACE,"frame_id":f["frame_id"],"action":"tap","nx":.2,"ny":.2}
+    original=d.target_allows;calls=[0]
+    def drift(target,points):
+        calls[0]+=1
+        if calls[0]==2:d.focus=None
+        return original(target,points)
+    d.target_allows=drift
+    assert host.dispatch("POST","/v2/local/control",body,OP)[0]==503
+    assert d.actions==[] and host.dispatch("POST","/v2/local/control",body,OP)[0]==409
+    assert host.dispatch("GET","/v2/local/operation?id=race",{},OP)[1]["operation"]["state"]=="uncertain"
+
+
+def test_windows_bound_input_control_flow_without_native_device():
+    import pytest
+    from vlaptop.desktop import WindowsOwnerDesktop
+    # Pure adapter-control-flow fixture: no ctypes Windows calls or OS input.
+    adapter=WindowsOwnerDesktop.__new__(WindowsOwnerDesktop)
+    sent=[];checks=[];moves=[];target=(1,2,3,4,5)
+    adapter._mouse=lambda flag,data=0:("mouse",flag,data)
+    adapter._unicode=lambda char,up=False:("unicode",char,up)
+    adapter._send=lambda *events:sent.append(events)
+    def guard(ident,points,drag=False):
+        assert ident==target
+        checks.append((points,drag))
+        if len(checks)==3:raise RuntimeError("changed focus")
+    adapter._guard=guard
+    with pytest.raises(RuntimeError,match="changed focus"):
+        adapter.perform_bound(target,"write",[],None,"AB")
+    assert sent==[(("unicode","A",False),("unicode","A",True))]
+    # Drag always releases if target guard fails mid-route.
+    adapter._guard=lambda *args,**kwargs:None
+    def move(ident,p,drag=False):
+        moves.append(p)
+        if drag:raise RuntimeError("changed focus")
+    adapter._move_bound=move
+    sent.clear()
+    with pytest.raises(RuntimeError,match="changed focus"):
+        adapter.perform_bound(target,"drag",[(1,2),(10,20)],None,None)
+    assert sent==[(("mouse",2,0),),(("mouse",4,0),)]

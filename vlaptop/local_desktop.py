@@ -40,10 +40,12 @@ class LocalDesktop:
         self.frames={}
         self.session=uuid.uuid4().hex
         self.seq=0
+        if not all(callable(getattr(adapter,name,None)) for name in ("focus_identity","target_allows","perform_bound")):
+            raise ValueError("desktop adapter must enforce local focus binding")
         self.capabilities=tuple(x for x in ("tap","move","drag","scroll","write")
-                                if callable(getattr(adapter,x,None)))
+                                if x in getattr(adapter,"capabilities",()))
         if not self.capabilities:
-            raise ValueError("desktop adapter exposes no inputs")
+            raise ValueError("desktop adapter exposes no bound inputs")
         with sqlite3.connect(self.path) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS native_operations
                           (id TEXT PRIMARY KEY, request_sha TEXT NOT NULL, started_ns INTEGER NOT NULL,
@@ -68,24 +70,28 @@ class LocalDesktop:
         return g
 
     def _capture(self):
+        target=self.adapter.focus_identity()
         geom=self._geometry()
         pixels=self.adapter.capture(geom,max_w=min(1920,geom["w"]))
         if not isinstance(pixels,bytes) or not 4<=len(pixels)<=MAX_JPEG or not pixels.startswith(b"\xff\xd8") or not pixels.endswith(b"\xff\xd9"):
             raise ValueError("invalid desktop JPEG")
         if self._geometry()!=geom:
             raise ValueError("display geometry changed during capture")
-        return geom,pixels
+        after=self.adapter.focus_identity()
+        return geom,pixels,target if target is not None and target==after else None
 
     def _frame(self,role):
-        geom,pixels=self._capture()
+        geom,pixels,target=self._capture()
         self.seq+=1
         ident=uuid.uuid4().hex
         image_sha=hashlib.sha256(pixels).hexdigest()
-        self.frames[role]={"id":ident,"geometry":geom,"sha":image_sha,"at":self.clock()}
+        # Opaque, process-local focus identity never travels over the wire.
+        self.frames[role]={"id":ident,"geometry":geom,"sha":image_sha,"at":self.clock(),
+                           "target":target if role=="operator" else None}
         return 200,{"ok":True,"schema":"vlaptop.local-desktop.frame.v1","surface":SURFACE,
                     "session":self.session,"frame_id":ident,"sequence":self.seq,
                     "geometry":geom,"captured_ns":time.time_ns(),"image_sha256":image_sha,
-                    "ttl_seconds":MAX_AGE,"jpeg_b64":base64.b64encode(pixels).decode("ascii")}
+                    "ttl_seconds":MAX_AGE,"input_available":role=="operator" and target is not None,"jpeg_b64":base64.b64encode(pixels).decode("ascii")}
 
     def _validate(self,body):
         action=body.get("action")
@@ -134,10 +140,23 @@ class LocalDesktop:
         frame=self.frames.get("operator")
         if not frame or frame["id"]!=body["frame_id"] or self.clock()-frame["at"]>MAX_AGE:
             return 409,{"ok":False,"error":"operator frame stale or superseded; refresh screen","not_started":True}
-        geom,pixels=self._capture()
+        geom,pixels,target=self._capture()
         if self.clock()-frame["at"]>MAX_AGE or geom!=frame["geometry"] or hashlib.sha256(pixels).hexdigest()!=frame["sha"]:
             self.frames.pop("operator",None)
             return 409,{"ok":False,"error":"desktop changed; refresh screen before input","not_started":True}
+        if target is None or frame["target"] is None or target!=frame["target"]:
+            self.frames.pop("operator",None)
+            return 409,{"ok":False,"error":"approved foreground or focused control changed; refresh","not_started":True}
+        def point(x,y):
+            return geom["x"]+int(body[x]*geom["w"]),geom["y"]+int(body[y]*geom["h"])
+        points=[]
+        if action!="write":
+            points.append(point("nx","ny"))
+        if action=="drag":
+            points.append(point("end_nx","end_ny"))
+        if not self.adapter.target_allows(target,points):
+            self.frames.pop("operator",None)
+            return 409,{"ok":False,"error":"input target is outside approved foreground window","not_started":True}
         with sqlite3.connect(self.path) as db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT count(*) FROM native_operations").fetchone()[0]>=MAX_OPERATIONS:
@@ -147,26 +166,17 @@ class LocalDesktop:
                 return self._err(409,"earlier native outcome uncertain; owner review required")
             db.execute("INSERT INTO native_operations VALUES(?,?,?,NULL)",(ident,request_sha,time.time_ns()))
         self.frames.clear()
-        def point(x,y):
-            return geom["x"]+int(body[x]*geom["w"]),geom["y"]+int(body[y]*geom["h"])
         try:
-            if self._geometry()!=geom or self.clock()-frame["at"]>MAX_AGE:
-                raise RuntimeError("geometry or freshness changed after recording intent")
-            if action in ("tap","move"):
-                getattr(self.adapter,action)(*point("nx","ny"))
-            elif action=="drag":
-                self.adapter.drag(*point("nx","ny"),*point("end_nx","end_ny"))
-            elif action=="scroll":
-                self.adapter.scroll(*point("nx","ny"),body["lines"])
-            else:
-                self.adapter.write(body["text"])
+            if self._geometry()!=geom or self.clock()-frame["at"]>MAX_AGE or not self.adapter.target_allows(target,points):
+                raise RuntimeError("geometry, freshness or focus changed after recording intent")
+            self.adapter.perform_bound(target,action,points,body.get("lines"),body.get("text"))
             # Do not persist input text, pixels, or credentials. A committed
             # receipt means adapter returned, not that the target app acted.
             response={"ok":True,"operation":{"id":ident,"state":"committed"},
                       "receipt":{"id":uuid.uuid4().hex,"surface":SURFACE,"action":action,
                                  "frame_id":frame["id"],"frame_sha256":frame["sha"],
                                  "request_sha256":request_sha,"time_ns":time.time_ns(),
-                                 "accepted_by_adapter":True,"app_effect_verified":False}}
+                                 "accepted_by_adapter":True,"approved_focus_bound":True,"app_effect_verified":False}}
             with sqlite3.connect(self.path) as db:
                 db.execute("UPDATE native_operations SET response=? WHERE id=?",(json.dumps(response),ident))
             return 200,response
@@ -186,7 +196,7 @@ class LocalDesktop:
                     return 200,{"ok":True,"schema":"vlaptop.local-desktop.v1","role":role,
                                 "surface":SURFACE,"session":self.session,"label":self.label,
                                 "capabilities":self.capabilities if role=="operator" else [],
-                                "shell":False,"loopback_only":True}
+                                "shell":False,"loopback_only":True,"target_policy":"approved_foreground_process"}
                 if method=="POST" and path=="/v2/local/frame" and not body:
                     return self._frame(role)
                 if role!="operator":
@@ -224,7 +234,13 @@ def main():
     path=Path(os.environ.get("VLAPTOP_LOCAL_JOURNAL","vlaptop-local-native.sqlite3"))
     operator=os.environ.pop("VLAPTOP_LOCAL_OPERATOR_TOKEN")
     observer=os.environ.pop("VLAPTOP_LOCAL_OBSERVER_TOKEN")
-    adapter=WindowsOwnerDesktop()
+    try:
+        approved_pid=int(os.environ.pop("VLAPTOP_LOCAL_APPROVED_PID"))
+        if approved_pid<=0 or approved_pid==os.getpid():
+            raise ValueError()
+    except (ValueError,KeyError):
+        raise SystemExit("Explicit owner-approved target process ID required")
+    adapter=WindowsOwnerDesktop(approved_pid)
     adapter.bounds()  # fail closed before serving if primary geometry is unsupported
     host=LocalDesktop(adapter,path,operator,observer)
     del operator,observer

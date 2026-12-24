@@ -13,10 +13,22 @@ class FixtureBoard(Board):
         raise AssertionError("fixture cannot execute shell")
 
 class Fixture:
+    capabilities=("tap","move","drag","scroll","write")
+    def focus_identity(self): return self.focus
+    def target_allows(self,target,points):
+        return target is not None and self.focus==target and all(x<self.allowed_x for x,y in points)
+    def perform_bound(self,target,action,points,lines,text):
+        if not self.target_allows(target,points):raise RuntimeError("focus changed")
+        args=[v for p in points for v in p]
+        if action=="scroll":args.append(lines)
+        elif action=="write":args.append(text)
+        getattr(self,action)(*args)
     def __init__(self):
         self.board=FixtureBoard(320,184)
         self.board.console="ISOLATED ADAPTER FIXTURE - NO NATIVE DEVICE"
         self.actions=[]
+        self.focus=(101,102,201,301,401)
+        self.allowed_x=1000
     def bounds(self):return self.board.bounds()
     def capture(self,box,max_w):return self.board.capture(box,max_w=max_w)
     def tap(self,x,y):self.actions.append(("tap",x,y));self.board.tap(x,y)
@@ -43,6 +55,14 @@ with sync_playwright() as p:
    expect(pg.locator("#mode")).to_be_enabled();assert d.actions[-1][0]=="move"
    pg.locator("#mode").select_option("scroll");pg.locator("#screen").click(position={"x":int(box["width"]*.7),"y":int(box["height"]*.6)})
    expect(pg.locator("#mode")).to_be_enabled();assert d.actions[-1][0]=="scroll"
+   # Focus-only change leaves pixel image unchanged; no action is delivered.
+   d.focus=(101,999,201,301,401);n=len(d.actions)
+   pg.locator("#text").fill("DO NOT TYPE");pg.locator("#write").click()
+   expect(pg.locator("#operation")).to_contain_text("Input not sent")
+   assert len(d.actions)==n
+   d.focus=None;pg.locator("#refresh").click();expect(pg.locator("#status")).to_contain_text("view only")
+   expect(pg.locator("#write")).to_be_disabled()
+   d.focus=(101,102,201,301,401);pg.locator("#refresh").click();expect(pg.locator("#mode")).to_be_enabled()
    # Real committed response discarded in transport. UI recovers exact journal record, no second input.
    def drop(route):route.fetch();route.abort()
    pg.route("**/v2/local/control",drop);pg.locator("#mode").select_option("tap")

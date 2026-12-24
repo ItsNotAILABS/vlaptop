@@ -138,6 +138,13 @@ a reverse proxy, tunnel, LAN listener or hosted Fleet. It binds only 127.0.0.1
 and rejects foreign Host/Origin. The existing standalone SCREEN-KERNEL/Pocket
 contract is unchanged; shared Fleet cannot route to this service.
 
+Before starting, choose the one application's process ID locally (for example,
+from Task Manager), and set `VLAPTOP_LOCAL_APPROVED_PID`. The service pins the
+process's creation time as well as its ID, so PID reuse does not grant input.
+A restart and explicit new local selection are required to change apps.
+Do not approve the browser showing the control portal.
+This is an application-scoped native control lane, not general desktop control.
+
 Set distinct, private, >=32-character `VLAPTOP_LOCAL_OPERATOR_TOKEN` and
 `VLAPTOP_LOCAL_OBSERVER_TOKEN` environment variables locally; set
 `VLAPTOP_ENABLE_OWNER_LOCAL_DESKTOP=YES`. Run
@@ -154,7 +161,7 @@ API:
 - GET /v2/local/session: advertises actual adapter capabilities, surface
   owner-local-primary, current process session, role, no shell.
 - POST /v2/local/frame {}: bounded primary JPEG, geometry, unique frame ID,
-  capture timestamp, sequence and exact SHA256.
+  capture timestamp, sequence, exact SHA256 and an input_available flag.
 - POST /v2/local/control: operation_id, surface, frame_id, action plus
   normalized nx,ny (tap/move), end_nx,end_ny (drag), signed lines 1–10
   (scroll, alongside nx,ny), or text (printable ASCII 1–256 characters).
@@ -164,7 +171,14 @@ API:
 
 Input is bound to the latest operator frame, recaptured and compared with
 the original pixel hash and geometry, and refused when stale (>15 seconds),
-superseded, or changed. One input consumes the frame. The journal persists a
+superseded, or changed. The adapter also binds OS foreground window, focused
+child window, thread, approved process ID and process creation time. None of
+these raw OS handles are exported to clients. Target state must be stable
+across capture and again before input. Coordinate targets must resolve to
+the approved foreground root window; drag path segments checked throughout.
+Literal keyboard input is sent directly as bounded Unicode input packets, with
+focus rechecked before each ASCII character. No asynchronous SendKeys in
+this owner-local adapter. One input consumes the frame. The journal persists a
 request hash and receipt metadata, not text, images or credentials. Duplicate
 operation IDs return the same committed receipt; conflicting or uncertain
 operations never replay. After uncertain physical input, no further mutations
@@ -174,10 +188,23 @@ transactional application action protocol.
 
 Currently only primary display at 100% scaling is supported by the new Windows
 adapter, to avoid ambiguous DPI coordinate mappings. Native click, move,
-drag, scroll and escaped literal SendKeys are implemented but **Windows
+drag, scroll and literal Unicode keyboard packets are implemented but **Windows
 physical integration certification is pending**. Local HTTP and real
 Chromium desktop/phone viewport tests exercise a synthetic adapter only.
 The local endpoint cannot be reached from a separate phone by design; future
 owner-approved secure paired-device transport is a separate release.
 No shell, named UI automation, arbitrary key macro or remote desktop selector
 is exposed by this service. Do not confuse this with a deployed native VM.
+
+Native Windows API reference used for this candidate:
+[GetGUIThreadInfo](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getguithreadinfo),
+[GetWindowThreadProcessId](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getwindowthreadprocessid),
+[WindowFromPoint](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-windowfrompoint),
+[GetAncestor](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getancestor),
+[GetProcessTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes).
+When native foreground/focus cannot be verified, the screen remains view-only.
+Even between directly guarded input packets the OS or a human can change
+focus; no transactional app-level effect is promised. Browser loopback
+certification is a synthetic adapter only, and an actual Windows owner
+fixture plus a secure paired-device transport remains required before broad
+native desktop use.
