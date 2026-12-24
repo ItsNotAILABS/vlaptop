@@ -106,3 +106,12 @@ desktop browser. Fleet grants are seat-scoped and time-limited; observer
 grants cannot change seat state. This is a virtual framebuffer workspace,
 not a native OS desktop. Native device control remains separate in the
 standalone/Pocket host. See [production controls](PRODUCTION.md#virtual-workstation-input).
+
+### Optional owner-local Windows primary display
+The separate `python -m vlaptop.local_desktop` service is disabled by default,
+requires explicit startup consent and local operator/observer credentials,
+and binds to loopback only. It exposes frame-bound click, move, drag, scroll
+and printable literal typing, with durable native input receipts. Windows
+physical certification is pending; shared Fleet remains virtual-only. Read
+[owner-local setup and limits](PRODUCTION.md#owner-local-native-desktop-optional-windows-only)
+before starting it. No internet or phone-device tunnel is provided.

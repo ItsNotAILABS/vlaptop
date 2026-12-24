@@ -129,3 +129,55 @@ retry with a new identity until the outcome is known.
 Virtual editor is bounded to 180 characters, console history to 800, and
 glyph rendering remains the existing virtual framebuffer font. Desktop and
 390px touch-emulated phone browser tests exercise the same local host.
+
+### Owner-local native desktop (optional, Windows only)
+
+The new *separate* service is disabled by default. An owner explicitly launches
+it on the Windows host they intend to control; do not expose its port through
+a reverse proxy, tunnel, LAN listener or hosted Fleet. It binds only 127.0.0.1
+and rejects foreign Host/Origin. The existing standalone SCREEN-KERNEL/Pocket
+contract is unchanged; shared Fleet cannot route to this service.
+
+Set distinct, private, >=32-character `VLAPTOP_LOCAL_OPERATOR_TOKEN` and
+`VLAPTOP_LOCAL_OBSERVER_TOKEN` environment variables locally; set
+`VLAPTOP_ENABLE_OWNER_LOCAL_DESKTOP=YES`. Run
+`python -m vlaptop.local_desktop`. The portal is
+`http://127.0.0.1:8791/` (optional `VLAPTOP_LOCAL_PORT`). Journal location
+is `VLAPTOP_LOCAL_JOURNAL` (default vlaptop-local-native.sqlite3); protect it
+using local OS access controls. Do not share credentials or use a shared
+directory. Operator can view/input; observer sees only screen, no input or
+receipt details. Stop the local process to remove access. To rotate tokens,
+stop/restart with new distinct values; do not delete the journal to clear an
+uncertain physical outcome.
+
+API:
+- GET /v2/local/session: advertises actual adapter capabilities, surface
+  owner-local-primary, current process session, role, no shell.
+- POST /v2/local/frame {}: bounded primary JPEG, geometry, unique frame ID,
+  capture timestamp, sequence and exact SHA256.
+- POST /v2/local/control: operation_id, surface, frame_id, action plus
+  normalized nx,ny (tap/move), end_nx,end_ny (drag), signed lines 1–10
+  (scroll, alongside nx,ny), or text (printable ASCII 1–256 characters).
+- GET /v2/local/operation?id=<id> or ?recent=1: operator-only receipt
+  recovery. An acknowledged receipt means the OS adapter returned, not that
+  a particular application performed the intended action.
+
+Input is bound to the latest operator frame, recaptured and compared with
+the original pixel hash and geometry, and refused when stale (>15 seconds),
+superseded, or changed. One input consumes the frame. The journal persists a
+request hash and receipt metadata, not text, images or credentials. Duplicate
+operation IDs return the same committed receipt; conflicting or uncertain
+operations never replay. After uncertain physical input, no further mutations
+are allowed until owner review (no automatic clear). A human or animation can
+still change the display between validation and OS input; this is not a
+transactional application action protocol.
+
+Currently only primary display at 100% scaling is supported by the new Windows
+adapter, to avoid ambiguous DPI coordinate mappings. Native click, move,
+drag, scroll and escaped literal SendKeys are implemented but **Windows
+physical integration certification is pending**. Local HTTP and real
+Chromium desktop/phone viewport tests exercise a synthetic adapter only.
+The local endpoint cannot be reached from a separate phone by design; future
+owner-approved secure paired-device transport is a separate release.
+No shell, named UI automation, arbitrary key macro or remote desktop selector
+is exposed by this service. Do not confuse this with a deployed native VM.

@@ -492,10 +492,17 @@ class GovernedKernel:
             self.board._action_db = None
 
 
-def server(kernel, port=8789, *, portal=None):
+def server(kernel, port=8789, *, portal=None, strict_loopback=False):
     class Handler(BaseHTTPRequestHandler):
         def handle_request(self):
             self.connection.settimeout(10)
+            if strict_loopback:
+                allowed={f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}"}
+                host=self.headers.get("Host","")
+                origin=self.headers.get("Origin")
+                if host not in allowed or (origin and origin!=f"http://{host}"):
+                    self.send_error(403,"Local desktop origin refused")
+                    return
             if portal is not None and self.command == 'GET' and self.path == '/':
                 raw = portal.encode('utf-8')
                 self.send_response(200)

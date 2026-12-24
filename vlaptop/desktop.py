@@ -124,3 +124,56 @@ def _ps(script: str, *, env: Optional[Dict[str, str]] = None) -> str:
         err = (run.stderr or b"").decode("utf-8", errors="replace").strip()
         raise RuntimeError(err or text or f"desktop command failed ({run.returncode})")
     return text
+
+
+class WindowsOwnerDesktop(WindowsDesktop):
+    """Opt-in primary-display adapter; Windows integration must be certified locally."""
+    def __init__(self):
+        if os.name != "nt":
+            raise RuntimeError("Windows desktop only")
+        import ctypes
+        self.user = ctypes.windll.user32
+        # Until Windows mixed-DPI certification is available, refuse any
+        # display whose logical/physical primary coordinates are ambiguous.
+        if not self.user.SetProcessDPIAware() and not self.user.IsProcessDPIAware():
+            raise RuntimeError("cannot establish DPI aware desktop coordinates")
+
+    def bounds(self):
+        if not hasattr(self.user, "GetDpiForSystem") or self.user.GetDpiForSystem() != 96:
+            raise RuntimeError("owner-local adapter requires primary display at 100% scaling")
+        geom=super().bounds()
+        if geom != {"x":0,"y":0,"w":self.user.GetSystemMetrics(0),"h":self.user.GetSystemMetrics(1)}:
+            raise RuntimeError("primary desktop geometry mismatch")
+        return geom
+
+    def move(self, x, y):
+        if not self.user.SetCursorPos(int(x), int(y)):
+            raise RuntimeError("SetCursorPos refused")
+
+    def tap(self, x, y):
+        self.move(x, y)
+        self.user.mouse_event(0x02, 0, 0, 0, 0)
+        self.user.mouse_event(0x04, 0, 0, 0, 0)
+
+    def drag(self, x, y, x2, y2):
+        import time
+        self.move(x, y)
+        self.user.mouse_event(0x02, 0, 0, 0, 0)
+        try:
+            for step in range(1, 9):
+                self.move(round(x+(x2-x)*step/8), round(y+(y2-y)*step/8))
+                time.sleep(.02)
+        finally:
+            self.user.mouse_event(0x04, 0, 0, 0, 0)
+
+    def scroll(self, x, y, lines):
+        self.move(x, y)
+        self.user.mouse_event(0x800, 0, 0, int(lines)*120, 0)
+
+    def write(self, text):
+        # SendKeys interprets metacharacters as commands. Escape them so the
+        # owner-local endpoint supplies literal text, not a keyboard macro.
+        escaped = "".join("{" + c + "}" if c in "+^%~(){}[]" else c for c in text)
+        _ps("Add-Type -AssemblyName System.Windows.Forms; "
+            "[System.Windows.Forms.SendKeys]::SendWait($env:VL_TEXT)",
+            env={"VL_TEXT":escaped})
