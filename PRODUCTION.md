@@ -375,3 +375,16 @@ an independent operator changing the seat during a long gesture causes the
 old frame input to be durably refused. Chart observation and owner-local
 native paths are unchanged. The real loopback browser regression exercises
 mouse input and mobile-emulated CDP touch, not a physical phone.
+
+### Portal draft reconciliation
+
+A committed response or recovered receipt may clear only the exact revision
+of the associated note or keyboard input submitted by this tab. The portal
+tracks the field, revision, value, operation identity and scope only in
+memory; receipt storage remains operation ID and pending status. Unrelated
+drafts, edited/re-entered drafts, and inputs whose association is unknown
+after reload remain intact. Touch and workspace-control receipts never clear
+text drafts, and committed refusals preserve them. Explicit Disconnect
+still clears displayed drafts and in-memory associations. Recovery remains
+read-only and never resends the operation. Keyboard send continues to use
+`submit:false` and does not act on IME composition Enter.
