@@ -301,3 +301,29 @@ or app resume. Revoked / denied chart authorization and mismatched scope stop
 the chart and require reconnect rather than retrying. Existing session epoch,
 lifecycle and frame tickets reject delayed previous-seat responses. This is
 read-only observation resilience, not a trading or private data capability.
+
+### Owner-local desktop return-to-app and reconnect safety
+
+The optional owner-local native portal now invalidates its display and any
+captured pointer gesture when the browser is hidden, restored from history or
+returned to the foreground. It never auto-sends input or resumes an old drag.
+The operator must explicitly get a current, decoded frame before a fresh
+trusted gesture or text submission. The client binds frames to the authenticated
+host session, increasing sequence and lifecycle/request generation; a host
+restart requires reconnect. The client starts its monotonic 15-second
+freshness allowance before the request, counting transport and decode delay,
+and stale/failed frames cannot reauthorize input. The unchanged server still
+enforces actual frame ID, pixel hash, geometry, approved foreground/focus,
+journal and capability constraints.
+
+A disconnected or replaced session cannot be unlocked by an old pending
+response. An authorized input already accepted before interruption is never
+replayed: the portal keeps the exact unresolved operation ID in the local
+receipt record, recovers committed adapter receipts and checks for other
+unresolved operations before re-enabling controls. Unreadable local receipt
+state fails closed. An adapter receipt still does not certify application
+effects, and an uncertain effect still requires owner review. The general Fleet,
+market chart extension and Pocket protocol remain unchanged, and native mode
+remains strictly loopback-only, explicit owner-local opt-in, default off.
+Browser continuity was verified with a disposable synthetic adapter, not a
+physical Windows desktop or actual iPhone.
