@@ -1,6 +1,7 @@
 """Authenticated single-seat SCREEN-KERNEL host; no native desktop or host shell."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -28,6 +29,10 @@ MAX_OUTPUT = 65536
 MAX_OPERATIONS = 2048
 OPERATION_ID = re.compile(r"[a-zA-Z0-9_.:-]{1,128}")
 OPERATION_PATH = "/v1/vcomp/operation"
+FRAME_GUARD_SCHEMA = "vlaptop.frame-guard.v1"
+FRAME_GUARD_TTL = 30
+MAX_FRAME_GUARDS = 128
+GUARDED_INPUT_PATHS = {"/v1/screen/touch", "/v1/screen/type", "/v2/seat/control"}
 DURABLE_MUTATIONS = {
     "/v1/screen/touch", "/v1/screen/type", "/v1/screen/click",
     "/v1/screen/embody", "/v1/vcomp/open", "/v1/vcomp/memory",
@@ -315,7 +320,7 @@ class DurableBoard(Board):
 
 
 class GovernedKernel:
-    def __init__(self, path, seat, operator, observer, image=""):
+    def __init__(self, path, seat, operator, observer, image="", *, frame_clock=None):
         if min(len(operator), len(observer)) < 32 or operator == observer:
             raise ValueError("distinct operator and observer tokens of at least 32 characters required")
         self.operator, self.observer = operator, observer
@@ -323,6 +328,32 @@ class GovernedKernel:
         self.kernel = Kernel(self.board)
         self.kernel.booted = seat
         self.lock = threading.RLock()
+        # Ephemeral tickets are deliberately invalid across process restart.
+        # A seat lock serializes capture, state generation and control execution.
+        self._frame_clock = frame_clock or time.monotonic
+        self._frame_revision = 0
+        self._frame_guards = {}
+
+    def _issue_frame_guard(self, scope, result):
+        now = self._frame_clock()
+        self._frame_guards = {k:v for k,v in self._frame_guards.items() if v[2] > now}
+        while len(self._frame_guards) >= MAX_FRAME_GUARDS:
+            self._frame_guards.pop(next(iter(self._frame_guards)))
+        ident = uuid.uuid4().hex
+        self._frame_guards[ident] = (scope, self._frame_revision, now+FRAME_GUARD_TTL,
+                                     digest(self.board.state()),hashlib.sha256(bytes(self.board.pixels)).hexdigest())
+        return {"schema":FRAME_GUARD_SCHEMA,"id":ident,"revision":self._frame_revision,
+                "ttl_seconds":FRAME_GUARD_TTL,"seat":self.board.seat,
+                "image_sha256":hashlib.sha256(base64.b64decode(result["jpeg_b64"])).hexdigest()}
+
+    def _consume_frame_guard(self, scope, ident):
+        ticket = self._frame_guards.get(ident) if isinstance(ident,str) else None
+        if ticket is None or ticket[0] != scope:
+            return False
+        self._frame_guards.pop(ident,None)  # one use, valid or superseded
+        return (ticket[1] == self._frame_revision and self._frame_clock() < ticket[2]
+                and ticket[3] == digest(self.board.state())
+                and ticket[4] == hashlib.sha256(bytes(self.board.pixels)).hexdigest())
 
     def dispatch(self, method, target, body, token):
         path = urlsplit(target).path
@@ -332,7 +363,7 @@ class GovernedKernel:
             return 401, {"ok": False, "error": "authentication required"}
         return self.dispatch_role(method, target, body, "operator" if op else "observer")
 
-    def dispatch_role(self, method, target, body, role, *, scope=None, mutation_paths=DURABLE_MUTATIONS):
+    def dispatch_role(self, method, target, body, role, *, scope=None, frame_scope=None, mutation_paths=DURABLE_MUTATIONS):
         parsed = urlsplit(target)
         path = parsed.path
         if role not in ("operator", "observer"):
@@ -347,6 +378,15 @@ class GovernedKernel:
         if path == "/v1/vcomp/close":
             return 409, {"ok": False, "error": "seat lifecycle is managed by the operator"}
         scope = scope if scope is not None else "role:" + role
+        frame_scope = frame_scope if frame_scope is not None else scope
+        # The opt-in only supports the exact full virtual machine display.
+        if "guarded_input" in body and (not op or method!="POST" or path!="/v1/screen/see" or parsed.query
+                or body["guarded_input"] is not True or set(body)-{"guarded_input","which"}
+                or body.get("which","machine")!="machine"):
+            return 400, {"ok":False,"error":"invalid guarded frame request"}
+        if "frame_guard" in body and (not op or method!="POST" or path not in GUARDED_INPUT_PATHS
+                or "operation_id" not in body or parsed.query or body.get("submit") or body.get("which") not in (None,"machine")):
+            return 400, {"ok":False,"error":"frame guard requires durable virtual screen input"}
         with self.lock:
             if method == "GET" and path == OPERATION_PATH:
                 query = parse_qs(parsed.query, keep_blank_values=True)
@@ -393,17 +433,21 @@ class GovernedKernel:
                         not isinstance(ident, str) or not OPERATION_ID.fullmatch(ident)):
                     return 400, {"ok": False, "error": "invalid durable operation"}
                 content = {k: v for k, v in body.items() if k != "operation_id"}
-                return self._mutate(scope, ident, method, path, content, role)
+                return self._mutate(scope, ident, method, path, content, role, frame_scope=frame_scope)
 
-            status, result, receipt = self._invoke(method, target, body, role, mutation_paths=mutation_paths)
+            status, result, receipt = self._invoke(method, target, body, role, mutation_paths=mutation_paths, frame_scope=frame_scope)
             self.board.persist(receipt)
             return status, {**result, "receipt": receipt}
 
-    def _invoke(self, method, target, body, role, *, mutation_paths=DURABLE_MUTATIONS):
+    def _invoke(self, method, target, body, role, *, mutation_paths=DURABLE_MUTATIONS, frame_scope=None, guard_refused=False):
         started = time.monotonic()
+        before = digest(self.board.state())
         self.board.last_execution = None
         try:
-            if method == "POST" and target == "/v2/seat/control":
+            if guard_refused:
+                status, result = 409, {"ok":False,"error":"Screen changed or frame guard expired; refresh before input",
+                                       "code":"frame_guard_stale","not_started":True}
+            elif method == "POST" and target == "/v2/seat/control":
                 result = self.board.control(body)
                 status = 200 if result["ok"] else 400
             else:
@@ -413,6 +457,13 @@ class GovernedKernel:
         # For shell/term, result may be the SAME dict as last_execution.
         # Never insert a self-reference: it would break both hashing and HTTP JSON.
         result = dict(result)
+        if digest(self.board.state()) != before:
+            self._frame_revision += 1
+            self._frame_guards.clear()
+        if (method=="POST" and target=="/v1/screen/see" and role=="operator"
+                and body.get("guarded_input") is True and result.get("ok")):
+            result["frame_guard"] = self._issue_frame_guard(frame_scope,result)
+            result["workspace"] = self.board.sense()["workspace"]
         if self.board.last_execution is not None:
             result["execution"] = dict(self.board.last_execution)
             result["ok"] = bool(self.board.last_execution.get("ok"))
@@ -429,7 +480,7 @@ class GovernedKernel:
                    "result_sha256": digest(result)}
         return status, result, receipt
 
-    def _mutate(self, scope, ident, method, path, body, role):
+    def _mutate(self, scope, ident, method, path, body, role, *, frame_scope=None):
         """Persist the intent BEFORE acting; never replay an uncertain operation.
 
         Local board/note changes, response and receipt commit in one transaction.
@@ -462,7 +513,10 @@ class GovernedKernel:
             with sqlite3.connect(self.board.path) as db:
                 db.execute("BEGIN IMMEDIATE")
                 self.board._action_db = db
-                status, result, receipt = self._invoke(method, path, body, role)
+                guarded = "frame_guard" in body
+                guard_refused = guarded and not self._consume_frame_guard(frame_scope,body["frame_guard"])
+                content = {k:v for k,v in body.items() if k!="frame_guard"} if guarded else body
+                status, result, receipt = self._invoke(method, path, content, role, guard_refused=guard_refused)
                 finished = time.time_ns()
                 operation = {"schema": "vlaptop.operation.v1", "id": ident,
                              "request_sha256": request_hash, "started_ns": started,
@@ -479,6 +533,7 @@ class GovernedKernel:
             # Never retry execution here. If commit succeeded but its acknowledgement
             # was lost, a later GET/retry can still recover the committed record.
             self.board._action_db = None
+            self._frame_guards.clear()  # rollback/failure never resurrects a ticket
             try:
                 self.board.restore()
             except (sqlite3.Error, ValueError, KeyError, TypeError):

@@ -327,3 +327,35 @@ market chart extension and Pocket protocol remain unchanged, and native mode
 remains strictly loopback-only, explicit owner-local opt-in, default off.
 Browser continuity was verified with a disposable synthetic adapter, not a
 physical Windows desktop or actual iPhone.
+
+### Shared virtual seat frame-bound input (negotiated, compatible)
+
+The original Fleet operator session now advertises `frame_guard:
+"vlaptop.frame-guard.v1"`. New portal operators fetch the full virtual display
+with `POST /v1/screen/see {"which":"machine","guarded_input":true}`.
+The response includes the workspace state from the same locked capture, an
+opaque frame guard ID, seat, state generation, 30-second TTL and JPEG SHA-256.
+The browser verifies the JPEG digest and decodes it before enabling input,
+counting elapsed transport/decode against its conservative monotonic allowance.
+
+For a guarded screen touch, literal type or bounded workspace-control mutation,
+send the existing durable `operation_id` plus the exact `frame_guard` ID. The
+host checks and consumes it under the existing seat lock: exact authenticated
+grant, current state generation, state and pixel digest, process-local
+freshness, and single use. Other operators' changes invalidate outstanding
+tickets, including A-to-B-to-A changes through the governed host. A restart
+never restores tickets. The in-memory pool is bounded to 128, and evicted or
+expired tickets require a new capture. This applies to virtual full-screen
+input only; no shell or alternate/native surface authority is added.
+
+A stale guard is a durable HTTP 409 `frame_guard_stale`, `not_started:true`
+refusal. It follows the existing exact operation receipt/recovery mechanism,
+including replay of the same receipt without mutation. There is no automatic
+input retry. The portal retains a refused text draft, labels the input as not
+applied, and requires a fresh frame and deliberate new action. Live mode may
+refresh the read-only display, not replay the prior action. Existing hidden /
+resume, reconnect, scope and receipt controls remain. The optional chart
+workstation and separately owner-local native portal are unchanged. Older
+clients/servers that do not negotiate the guard keep their historical API
+behavior; the new guard is not a claim of frame binding for legacy control
+clients. No device or production deployment is implied.

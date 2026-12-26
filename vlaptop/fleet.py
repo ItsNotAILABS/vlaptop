@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .governed import DURABLE_MUTATIONS, OPERATION_PATH, GovernedKernel, server
+from .governed import DURABLE_MUTATIONS, OPERATION_PATH, FRAME_GUARD_SCHEMA, GovernedKernel, server
 
 MAX_SEATS = 128
 MAX_GRANTS = 32
@@ -146,7 +146,7 @@ class Fleet:
                     return 200,{"ok":True,"seat":seat,"principal":principal,"role":role,"expires":expires,"surface":"market-chart","execution":"disabled","native_desktop":False}
                 return self.chart_workstation.read(method,path,body,grant,digest)
             if method=="GET" and path=="/v2/session":
-                return 200,{"ok":True,"seat":seat,"principal":principal,"role":role,"expires":expires,"surface":"virtual-framebuffer","execution":"disabled","native_desktop":False}
+                return 200,{"ok":True,"seat":seat,"principal":principal,"role":role,"expires":expires,"surface":"virtual-framebuffer","execution":"disabled","native_desktop":False,**({"frame_guard":FRAME_GUARD_SCHEMA} if role=="operator" else {})}
             if (method,path) not in ROUTES:
                 return err(403,"route unavailable in shared fleet")
             if body.get("submit") or body.get("which") not in (None,"machine","desktop"):
@@ -159,7 +159,7 @@ class Fleet:
             if path=="/v1/screen/embody":
                 body={**body,"agent":principal}
             status,result=self.seats[seat].dispatch_role(method,target,body,role,
-                scope="fleet:"+principal, mutation_paths=DURABLE_MUTATIONS & {p for m,p in ROUTES if m == "POST"})
+                scope="fleet:"+principal, frame_scope="fleet-grant:"+ident, mutation_paths=DURABLE_MUTATIONS & {p for m,p in ROUTES if m == "POST"})
             return status,{**result,"seat":seat,"principal":principal}
 
 def main():
