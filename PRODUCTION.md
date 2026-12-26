@@ -359,3 +359,19 @@ workstation and separately owner-local native portal are unchanged. Older
 clients/servers that do not negotiate the guard keep their historical API
 behavior; the new guard is not a claim of frame binding for legacy control
 clients. No device or production deployment is implied.
+
+### Live virtual display and deliberate pointer gestures
+
+The original Live screen refresh no longer tears down a deliberate selection
+drag when its 1.5-second poll arrives during pointer-down. The timer defers
+only the read-only refresh while a current gesture is held, with a monotonic
+10-second maximum gesture window and at most one second of post-release tap
+grace. Abandoned gestures, mode switches, cancellation, hidden/history return,
+reconnect and expiry release pointer capture and cancel intent. Polling
+continues after the bounded hold; no catch-up actions or gesture replay occur.
+An explicit manual Refresh still invalidates a gesture. The existing
+frame-bound server control remains mandatory for a negotiated operator:
+an independent operator changing the seat during a long gesture causes the
+old frame input to be durably refused. Chart observation and owner-local
+native paths are unchanged. The real loopback browser regression exercises
+mouse input and mobile-emulated CDP touch, not a physical phone.
