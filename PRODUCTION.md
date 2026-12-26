@@ -10,6 +10,320 @@ python -m vlaptop.governed
 ```
 Loopback port 8789. Existing Screen/Laptop clients accept bearer tokens. Observer can capture virtual pixels, sense, and read notes; operator can mutate state. No native desktop. The legacy 8788 host is unchanged and must not be exposed or used for untrusted execution.
 
-Execution is disabled unless VLAPTOP_CONTAINER_IMAGE is an operator-approved, locally available Linux image pinned by SHA256 digest. Each command starts a fresh constrained Docker container without network or host mounts. This is NOT a hypervisor or a security certification; use a dedicated rootless container host, patched kernel and independent isolation tests. No persistent container filesystem yet. Do not use a shared production Docker daemon. SQLite saves board state and notes; one process per seat DB, restrict file permissions, back up offline. Receipts hash results, not a tamper-proof log; denied requests are not yet persisted. Crash between command and receipt remains possible. No autonomous replay.
+Execution is disabled unless VLAPTOP_CONTAINER_IMAGE is an operator-approved, locally available Linux image pinned by SHA256 digest. Each command starts a fresh constrained Docker container without network or host mounts. This is NOT a hypervisor or a security certification; use a dedicated rootless container host, patched kernel and independent isolation tests. No persistent container filesystem yet. Do not use a shared production Docker daemon. SQLite saves board state and notes; one process per seat DB, restrict file permissions, back up offline. Receipts hash results, not a tamper-proof log; denied requests are not yet persisted. Crash between command and receipt remains possible. Unkeyed requests have no durable intent; keyed requests report ambiguity as documented below. No autonomous replay.
 
 Run: python -m pytest -q. Real Docker execution needs a separate host certification. NOVA should use only the observer credential. Never expose tokens in frontend code.
+
+## Recoverable action receipts (review increment)
+
+The governed host advertises an opt-in `vlaptop.operation.v1` contract through
+`GET /v1/screen/kernel`. A caller must save an operation ID before dispatch,
+send it as `operation_id` on an advertised mutation, and keep that exact ID
+and request for recovery. The SDK checks the host's advertised capability so
+it will not send a supposedly idempotent mutation to the old standalone host.
+
+```python
+from uuid import uuid4
+from vlaptop import Screen, NetworkError, HostError
+
+pc = Screen("http://127.0.0.1:8789", token=operator_token)
+operation_id = uuid4().hex  # persist in the caller's own task checkpoint first
+try:
+    receipt = pc.type("one mutation", click_first=False, operation_id=operation_id)
+except (NetworkError, HostError):
+    recovered = pc.operation(operation_id)  # authenticated query with the SAME ID
+    # committed -> recovered["response"] is the original response/receipt
+    # uncertain -> reconcile outside the host; never blindly repeat
+```
+
+The service durably reserves the operation ID and request hash **before** invoking
+the action. Local board state, notes, original HTTP response and receipt then
+commit together in SQLite. A repeated same-ID/same-request returns its original
+response and receipt. A different request using the same ID is refused. An
+interrupted reservation with no final commit is reported as `uncertain` and
+cannot be replayed through that ID. This is not exactly-once external execution:
+a container process or other external side effect may already have run. Never
+issue a fresh ID merely to work around an ambiguous result; reconcile and let an
+authorized operator decide. A `committed` operation means the response was
+durably recorded, not necessarily successful: inspect its `ok` result and
+receipt.
+
+The operation key scope is one seat and operator authority; in Fleet it is
+the admin-assigned principal within a seat. New valid grants for that same
+principal can recover receipts. Observer, revoked, and other-principal
+credentials cannot retrieve them. The existing read/write roles remain unchanged.
+Request IDs are 1–128 ASCII letters, digits, dots, underscores, colons or dashes.
+The journal admits 2,048 IDs per seat and does not evict them silently; reaching
+the cap refuses new keyed operations while prior receipts remain recoverable.
+Plan an operator-controlled archival/tombstone policy before a high-volume
+release. Do not delete deduplication records to regain capacity. Older unkeyed
+mutations still work but have no retry guarantee. No multi-process seat writer
+certification, live container isolation, external transaction idempotency,
+tamper-resistant audit, or public production readiness is claimed.
+
+### Portal recovery follow-up
+The operator portal retains the opaque pending operation ID and blocks new
+mutations after a lost or ambiguous acknowledgement. A committed receipt can
+unlock the same tab, but an unresolved record cannot be replayed. Authenticated
+operators can discover their own last 20 operation metadata rows via
+`GET /v1/vcomp/operation?recent=1`, with the latest unresolved ID returned
+separately even if older than the list. The scope is the authorized seat and
+principal; no response payloads, tokens, or note text are in this list.
+A fresh authenticated portal uses discovery to recover the latest receipt.
+This is not a cross-browser distributed exactly-once guarantee: a request
+lost before the server records it is only known to the originating session.
+Do not generate replacement IDs for unresolved operations.
+
+### Phone screen/control review increment
+
+The private Fleet portal now offers on-demand screen captures plus an opt-in
+Live view (one authenticated JPEG request after each 1.5-second interval;
+never overlaps another UI API request). The poll pauses while the tab is
+hidden or the seat is disconnected. Polling is off by default. The browser
+displays the returned frame geometry, updates timestamp after successful
+image decode, and disables touch after a failed refresh until a new frame is
+decoded. Expand screen uses browser fullscreen when available, or a local
+expanded panel (Safari fallback). Text input supports the phone Enter/send
+key but never submits commands; the existing durable receipt gating remains
+unchanged. Operators may tap the displayed image; observer seats may view and
+refresh, not mutate. Touch coordinates are normalized against the rendered
+image content area (excluding its border). The screen is the 320×184 software
+framebuffer; it is not a native OS desktop, camera, WebRTC streaming, or a
+physical phone screen. No host shell, live wallet, or production network
+exposure is enabled by this patch. An independent browser/device certification
+and a secure paired transport are required before remote access from a phone.
+
+Run `node tests/portal_mobile_fixture.cjs` for JS behavior fixtures, and
+`python -m pytest tests/test_mobile_frame.py -q` for real authenticated loopback
+JPEG/touch/type tests. The latter captures a synthetic frame to the test temp
+directory. Real browser smoke still requires working Chromium.
+
+### Virtual workstation input
+
+The shared Fleet portal exposes authenticated virtual-seat controls. It is not
+a remote desktop service: neither a native OS desktop nor host shell is
+available in Fleet. Standalone Screen Kernel/Pocket remain separate host
+surfaces. Operator grants enable editor/console focus, cursor movement, drag
+selection within the editor, bounded scrolling of console history, keyboard
+navigation/editing, and text input. Observer grants see frames and memory only.
+Session identity and expiry come from the grant, never from a client-chosen seat.
+The pointer and editor selection persist in the seat database; old databases
+default selection to the end of the saved text. All new control mutations
+require durable operation identifiers and reuse existing receipt recovery.
+There is no arbitrary key sequence, native mouse injection, or command launch
+through the new route.
+
+`POST /v2/seat/control` uses a seat operator grant and an `operation_id`.
+Accepted bodies (plus operation ID) are:
+- `{"action":"move","nx":0.5,"ny":0.2}` (normalised 0 <= x,y < 1)
+- `{"action":"select","nx":0.04,"ny":0.22,"end_nx":0.10,"end_ny":0.22}` (both points within the virtual editor)
+- `{"action":"scroll","lines":5}` (signed integer magnitude 1–20)
+- `{"action":"focus","target":"Field"}` (Field or Console)
+- `{"action":"key","key":"Backspace"}` (ArrowLeft, ArrowRight, Home, End,
+  Backspace, Delete, SelectAll, Escape, Tab; no Enter execution)
+The response includes workspace state and durable receipt. Read
+`POST /v1/vcomp/sense` to inspect supported controls and current editor state.
+Recover uncertain actions with the existing operation-status route; never
+retry with a new identity until the outcome is known.
+
+Virtual editor is bounded to 180 characters, console history to 800, and
+glyph rendering remains the existing virtual framebuffer font. Desktop and
+390px touch-emulated phone browser tests exercise the same local host.
+
+### Owner-local native desktop (optional, Windows only)
+
+The new *separate* service is disabled by default. An owner explicitly launches
+it on the Windows host they intend to control; do not expose its port through
+a reverse proxy, tunnel, LAN listener or hosted Fleet. It binds only 127.0.0.1
+and rejects foreign Host/Origin. The existing standalone SCREEN-KERNEL/Pocket
+contract is unchanged; shared Fleet cannot route to this service.
+
+Before starting, choose the one application's process ID locally (for example,
+from Task Manager), and set `VLAPTOP_LOCAL_APPROVED_PID`. The service pins the
+process's creation time as well as its ID, so PID reuse does not grant input.
+A restart and explicit new local selection are required to change apps.
+Do not approve the browser showing the control portal.
+This is an application-scoped native control lane, not general desktop control.
+
+Set distinct, private, >=32-character `VLAPTOP_LOCAL_OPERATOR_TOKEN` and
+`VLAPTOP_LOCAL_OBSERVER_TOKEN` environment variables locally; set
+`VLAPTOP_ENABLE_OWNER_LOCAL_DESKTOP=YES`. Run
+`python -m vlaptop.local_desktop`. The portal is
+`http://127.0.0.1:8791/` (optional `VLAPTOP_LOCAL_PORT`). Journal location
+is `VLAPTOP_LOCAL_JOURNAL` (default vlaptop-local-native.sqlite3); protect it
+using local OS access controls. Do not share credentials or use a shared
+directory. Operator can view/input; observer sees only screen, no input or
+receipt details. Stop the local process to remove access. To rotate tokens,
+stop/restart with new distinct values; do not delete the journal to clear an
+uncertain physical outcome.
+
+API:
+- GET /v2/local/session: advertises actual adapter capabilities, surface
+  owner-local-primary, current process session, role, no shell.
+- POST /v2/local/frame {}: bounded primary JPEG, geometry, unique frame ID,
+  capture timestamp, sequence, exact SHA256 and an input_available flag.
+- POST /v2/local/control: operation_id, surface, frame_id, action plus
+  normalized nx,ny (tap/move), end_nx,end_ny (drag), signed lines 1–10
+  (scroll, alongside nx,ny), or text (printable ASCII 1–256 characters).
+- GET /v2/local/operation?id=<id> or ?recent=1: operator-only receipt
+  recovery. An acknowledged receipt means the OS adapter returned, not that
+  a particular application performed the intended action.
+
+Input is bound to the latest operator frame, recaptured and compared with
+the original pixel hash and geometry, and refused when stale (>15 seconds),
+superseded, or changed. The adapter also binds OS foreground window, focused
+child window, thread, approved process ID and process creation time. None of
+these raw OS handles are exported to clients. Target state must be stable
+across capture and again before input. Coordinate targets must resolve to
+the approved foreground root window; drag path segments checked throughout.
+Literal keyboard input is sent directly as bounded Unicode input packets, with
+focus rechecked before each ASCII character. No asynchronous SendKeys in
+this owner-local adapter. One input consumes the frame. The journal persists a
+request hash and receipt metadata, not text, images or credentials. Duplicate
+operation IDs return the same committed receipt; conflicting or uncertain
+operations never replay. After uncertain physical input, no further mutations
+are allowed until owner review (no automatic clear). A human or animation can
+still change the display between validation and OS input; this is not a
+transactional application action protocol.
+
+Currently only primary display at 100% scaling is supported by the new Windows
+adapter, to avoid ambiguous DPI coordinate mappings. Native click, move,
+drag, scroll and literal Unicode keyboard packets are implemented but **Windows
+physical integration certification is pending**. Local HTTP and real
+Chromium desktop/phone viewport tests exercise a synthetic adapter only.
+The local endpoint cannot be reached from a separate phone by design; future
+owner-approved secure paired-device transport is a separate release.
+No shell, named UI automation, arbitrary key macro or remote desktop selector
+is exposed by this service. Do not confuse this with a deployed native VM.
+
+Native Windows API reference used for this candidate:
+[GetGUIThreadInfo](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getguithreadinfo),
+[GetWindowThreadProcessId](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getwindowthreadprocessid),
+[WindowFromPoint](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-windowfrompoint),
+[GetAncestor](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getancestor),
+[GetProcessTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes).
+When native foreground/focus cannot be verified, the screen remains view-only.
+Even between directly guarded input packets the OS or a human can change
+focus; no transactional app-level effect is promised. Browser loopback
+certification is a synthetic adapter only, and an actual Windows owner
+fixture plus a secure paired-device transport remains required before broad
+native desktop use.
+
+### Virtual portal return-to-app input freshness
+
+The existing virtual Fleet portal invalidates the displayed frame's input
+readiness on `visibilitychange`, `pagehide`, and a persisted `pageshow`
+restoration. An old displayed image is explicitly stale; touch, keyboard
+send, pointer moves, and drag selection stay disabled. Old gestures are
+discarded and any held selection pointer capture released. Live view on
+requests a fresh frame immediately on visible return (after any already
+in-flight receipt or image work settles); Live view off requires a deliberate
+Refresh and does not start polling. A response or image decode started in a
+different connection/lifecycle cannot reopen input. Failed refresh remains
+blocked, and a tap made during the wait is never replayed.
+
+This is client-side lifecycle freshness only. Existing virtual API endpoints,
+normalized coordinate bodies, scoped operation receipts and the original
+layout remain unchanged. It does not provide server-side frame identity
+validation against concurrent actors changing a freshly displayed screen.
+The optional owner-local native desktop portal and chart host are separate
+and not modified. Fixture results use real loopback Chromium at desktop and
+mobile viewport sizes with controlled visibility/decode events; actual
+physical iPhone/Pocket app-switch, lock/unlock and served-version acceptance
+remain to be certified before deployment.
+
+### Optional read-only market workstation (same Fleet; default off)
+
+The canonical virtual portal and native opt-in separation are preserved. With no
+setting, Fleet creates the original tables only, does not mount chart contract
+issuance/reads, and refuses previously issued chart-role credentials. Operator
+and observer sessions retain their existing responses, durable controls and
+receipt paths. The owner-local native service is not involved.
+
+The optional module is a **public market observation surface**, not financial
+authority or proof of ownership of an Arena account. A Fleet administrator binds
+one existing seat ID and principal to one exact account label and explicit market
+IDs (or an explicit all-current-public catalog scope). Issue a separate chart-role
+credential with the existing grant TTL and revoke it with the existing admin
+revocation route. Chart grants cannot access the virtual desktop, input, private
+notes, shell, native service, financial order paths, or grant creation. Operator
+and observer grants cannot access chart routes. Requests are scoped to the exact
+seat, principal and immutable account label; revocation is checked again after
+network/render work. No new source of private account information or trading
+credentials exists.
+
+Install the optional chart dependency (`pip install 'vlaptop[charts]'`) only when
+reviewing the feature. Startup opt-in is `VLAPTOP_CHART_READ_ONLY=1` on the
+existing Fleet application; do not set on a hosted service until asset/data rights,
+isolated end-to-end host availability, per-IP distributed quota enforcement and
+owner-approved release are verified. Internal Coinbase fallback stays disabled
+at startup and only exists for the previous programmatic double opt-in research
+path. No provider is called merely by constructing the extension. The test suite
+injects synthetic catalog and candle/depth data; no live market data is fetched.
+
+A chart-authenticated session opens the existing portal in a read-only market
+view. Select exact authorized symbols from the searchable current catalog, or the
+multi-timeframe 1h/15m/5m composite; the displayed JPEG is the actual server-rendered
+frame from the same structured snapshot. The agent receives the underlying
+candles/indicators and provenance via the existing scoped chart endpoints
+`/v2/chart/frame` and `/v2/chart/workstation`; the standard portal validates frame
+identity, increasing sequence, exact market/catalog revision and JPEG hash.
+No TradingView script is added to the canonical host; this is a server-rendered
+market framebuffer. The separate existing interactive chart renderer remains
+available in the isolated chart research build and is not silently substituted.
+
+The existing session epoch, visibility lifecycle and frame tickets now also
+protect chart sessions: when backgrounded, chart display is hidden; Live resumes
+with a current frame, manual mode requires explicit Refresh. A late decode from
+a disconnected session cannot present another seat's display. A failed or revoked
+chart request shows no verified frame. Credential revocation is not push-based;
+an already displayed read-only observation can remain visible until a refresh,
+disconnect or lifecycle invalidation. Browser clients must not treat prior
+market observations as executable quotes. The scheduler remains process-local;
+it is not suitable for distributed hosting without additional admission control.
+
+Catalog revision continuity: a stale client revision returns HTTP 409 with
+`code: "catalog_revision_changed"` (the prior human-readable error remains).
+The portal performs at most one scoped catalog read and one frame retry in that
+refresh cycle. It compares the previous exact ID, symbol, kind, venues, reported
+mint, requestability, ambiguity count, catalog mode, quote and scope. The same
+market and timeframe are preserved only if those fields match; unrelated
+catalog changes no longer force a manual refresh. The latest response is checked
+against that identity again. Removed, remapped, or ambiguous markets hide the
+frame and stop Live until the user explicitly selects a market; loading a new
+catalog never silently chooses another asset after initial connection.
+
+Catalog unavailability returns a typed 409 and a retry-after hint; shared
+catalog caching and provider governor remain in force. Repeated revision changes
+and temporary 429/outage defer further requests for at least 60 seconds (or the
+longer provider window); no repeated refresh burst from Live, manual Refresh,
+or app resume. Revoked / denied chart authorization and mismatched scope stop
+the chart and require reconnect rather than retrying. Existing session epoch,
+lifecycle and frame tickets reject delayed previous-seat responses. This is
+read-only observation resilience, not a trading or private data capability.
+
+### Owner-local desktop return-to-app and reconnect safety
+
+The optional owner-local native portal now invalidates its display and any
+captured pointer gesture when the browser is hidden, restored from history or
+returned to the foreground. It never auto-sends input or resumes an old drag.
+The operator must explicitly get a current, decoded frame before a fresh
+trusted gesture or text submission. The client binds frames to the authenticated
+host session, increasing sequence and lifecycle/request generation; a host
+restart requires reconnect. The client starts its monotonic 15-second
+freshness allowance before the request, counting transport and decode delay,
+and stale/failed frames cannot reauthorize input. The unchanged server still
+enforces actual frame ID, pixel hash, geometry, approved foreground/focus,
+journal and capability constraints.
+
+A disconnected or replaced session cannot be unlocked by an old pending
+response. An authorized input already accepted before interruption is never
+replayed: the portal keeps the exact unresolved operation ID in the local
+receipt record, recovers committed adapter receipts and checks for other
+unresolved operations before re-enabling controls. Unreadable local receipt
+state fails closed. An adapter receipt still does not certify application
+effects, and an uncertain effect still requires owner review. The general Fleet,
+market chart extension and Pocket protocol remain unchanged, and native mode
+remains strictly loopback-only, explicit owner-local opt-in, default off.
+Browser continuity was verified with a disposable synthetic adapter, not a
+physical Windows desktop or actual iPhone.

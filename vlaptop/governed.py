@@ -14,7 +14,7 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from .board import Board
 from .host import Kernel
@@ -25,6 +25,15 @@ READ = {("GET", "/health"), ("GET", "/v1/screen/kernel"),
         ("POST", "/v1/vcomp/sense")}
 MAX_BODY = 65536
 MAX_OUTPUT = 65536
+MAX_OPERATIONS = 2048
+OPERATION_ID = re.compile(r"[a-zA-Z0-9_.:-]{1,128}")
+OPERATION_PATH = "/v1/vcomp/operation"
+DURABLE_MUTATIONS = {
+    "/v1/screen/touch", "/v1/screen/type", "/v1/screen/click",
+    "/v1/screen/embody", "/v1/vcomp/open", "/v1/vcomp/memory",
+    "/v1/vcomp/shell", "/v1/vcomp/term", "/v2/seat/control",
+}
+
 
 
 def digest(obj):
@@ -91,13 +100,25 @@ class DurableBoard(Board):
     def __init__(self, path, seat, runner):
         super().__init__(native=None)
         self.runner = runner
+        self.caret = 0
+        self.anchor = 0
+        self.console_offset = 0
         self.path = str(path)
+        self._action_db = None
         self.seat = seat
         self.label = seat
         with sqlite3.connect(self.path) as db:
             db.execute("CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), seat TEXT NOT NULL, body TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS receipts (id INTEGER PRIMARY KEY, body TEXT NOT NULL)")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS operations (
+                    scope TEXT NOT NULL, id TEXT NOT NULL,
+                    request_sha256 TEXT NOT NULL, started_ns INTEGER NOT NULL,
+                    finished_ns INTEGER, status INTEGER, response TEXT,
+                    PRIMARY KEY(scope,id)
+                )
+            """)
             row = db.execute("SELECT seat,body FROM state WHERE id=1").fetchone()
             if row and row[0] != seat:
                 raise ValueError("seat identity mismatch")
@@ -105,21 +126,171 @@ class DurableBoard(Board):
                 state = json.loads(row[1])
                 self.field, self.console, self.focus, self.agent = (state[k] for k in ("field","console","focus","agent"))
                 self.pointer = tuple(state["pointer"])
+                self.caret = state.get("caret", len(self.field))
+                self.anchor = state.get("anchor", self.caret)
+                self.console_offset = state.get("console_offset", 0)
             else:
                 db.execute("INSERT INTO state VALUES(1,?,?)", (seat, json.dumps(self.state())))
         self.paint()
 
     def state(self):
-        return {k: getattr(self, k) for k in ("field","console","focus","agent","pointer")}
+        return {k: getattr(self, k) for k in ("field","console","focus","agent","pointer","caret","anchor","console_offset")}
 
-    def persist(self, receipt):
+    def restore(self):
+        # A failed SQLite commit must not leave the in-memory screen ahead of disk.
         with sqlite3.connect(self.path) as db:
-            db.execute("UPDATE state SET body=? WHERE id=1", (json.dumps(self.state()),))
-            db.execute("INSERT INTO receipts(body) VALUES(?)", (json.dumps(receipt),))
+            state = json.loads(db.execute("SELECT body FROM state WHERE id=1").fetchone()[0])
+        self.field, self.console, self.focus, self.agent = (state[k] for k in ("field","console","focus","agent"))
+        self.pointer = tuple(state["pointer"])
+        self.caret = state.get("caret", len(self.field))
+        self.anchor = state.get("anchor", self.caret)
+        self.console_offset = state.get("console_offset", 0)
+        self.last_execution = None
+        self.paint()
+
+    def persist(self, receipt, db=None):
+        if db is None:
+            with sqlite3.connect(self.path) as conn:
+                self.persist(receipt, conn)
+            return
+        db.execute("UPDATE state SET body=? WHERE id=1", (json.dumps(self.state()),))
+        db.execute("INSERT INTO receipts(body) VALUES(?)", (json.dumps(receipt),))
+
+    def operation(self, scope, ident, db):
+        row = db.execute(
+            "SELECT request_sha256,started_ns,finished_ns,status,response FROM operations WHERE scope=? AND id=?",
+            (scope, ident)).fetchone()
+        if row is None:
+            return None
+        request_hash, started, finished, status, response = row
+        meta = {"schema": "vlaptop.operation.v1", "id": ident,
+                "request_sha256": request_hash, "started_ns": started,
+                "state": "committed" if finished is not None else "uncertain"}
+        if finished is not None:
+            meta.update(finished_ns=finished, http_status=status)
+        return meta, json.loads(response) if response is not None else None
+
+    def _field_window(self):
+        cols = max(1, (self.w - 24) // 4)
+        start = min(max(0, self.caret - cols + 1), max(0, len(self.field) - cols + 1))
+        return start, cols
+
+    def _console_rows(self):
+        import textwrap
+        cols = max(1, (self.w - 24) // 4)
+        return [r for line in self.console.split("\n") for r in (textwrap.wrap(line, cols, replace_whitespace=False, drop_whitespace=False) or [""])]
+
+    def paint(self):
+        super().paint()
+        # Board.__init__ paints before the durable editor state exists.
+        if not hasattr(self, "caret"):
+            return
+        start, cols = self._field_window()
+        self._fill_rect(12, 36, self.w - 24, 17, (18, 20, 28))
+        lo, hi = sorted((self.anchor, self.caret))
+        for i, char in enumerate(self.field[start:start+cols], start):
+            if lo <= i < hi:
+                self._fill_rect(12+(i-start)*4, 37, 4, 9, (40, 105, 105))
+            self._text(12+(i-start)*4, 38, char, (230,236,232))
+        if self.focus == "Field":
+            self._fill_rect(12+(self.caret-start)*4, 36, 1, 11, (16,220,140))
+        rows = self._console_rows()
+        capacity = max(1, (self.h - 108)//8)
+        end = max(0, len(rows) - self.console_offset)
+        self._fill_rect(12, 104, self.w - 24, self.h - 112, (18,20,28))
+        for i, row in enumerate(rows[max(0,end-capacity):end]):
+            self._text(12, 105+i*8, row, (180,190,200))
+        px,py = self.pointer
+        self._fill_rect(px,py,6,6,(16,220,140))
+
+    def write(self, text):
+        if self.focus == "Console":
+            super().write(text)
+            self.console_offset = 0
+        else:
+            self.focus = "Field"
+            lo, hi = sorted((self.anchor, self.caret))
+            inserted = text[:max(0,180-(len(self.field)-(hi-lo)))]
+            self.field = self.field[:lo] + inserted + self.field[hi:]
+            self.caret = self.anchor = lo + len(inserted)
+        self.paint()
+
+    def sense(self):
+        data = super().sense()
+        data["workspace"] = {"schema":"vlaptop.workspace.v1","surface":"virtual-framebuffer",
+            "capabilities":["tap","move","select","scroll","key","focus"],
+            "focus":self.focus,"caret":self.caret,"anchor":self.anchor,
+            "console_offset":self.console_offset,"native_desktop":False,
+            "shell_enabled":bool(getattr(self.runner,"image",""))}
+        return data
+
+    def control(self, body):
+        # Dedicated bounded, virtual-seat-only input. No native input or arbitrary commands.
+        action = body.get("action")
+        fields = {"move":{"nx","ny"}, "select":{"nx","ny","end_nx","end_ny"},
+                  "scroll":{"lines"}, "key":{"key"}, "focus":{"target"}}
+        def refusal(message="invalid workspace control"):
+            return {"ok":False,"error":message}
+        if not isinstance(action,str) or action not in fields or set(body)!={"action"}|fields[action]:
+            return refusal()
+        if action in ("move","select"):
+            def point(a,b):
+                x,y=body[a],body[b]
+                if type(x) not in (int,float) or type(y) not in (int,float) or not (0<=x<1 and 0<=y<1):
+                    raise ValueError("invalid coordinates")
+                return int(x*self.w),int(y*self.h)
+            try:
+                first=point("nx","ny")
+                second=point("end_nx","end_ny") if action=="select" else first
+            except ValueError:
+                return refusal()
+            if action=="select":
+                if not all(self._hit(*pt) and self._hit(*pt)["name"]=="Field" for pt in (first,second)):
+                    return refusal("drag selection is confined to the virtual editor")
+                start,cols=self._field_window()
+                self.anchor,self.caret=[max(start,min(len(self.field),start+round((pt[0]-12)/4))) for pt in (first,second)]
+                self.focus="Field"
+            self.pointer=second
+        elif action=="scroll":
+            lines=body["lines"]
+            if type(lines) is not int or not -20<=lines<=20 or not lines:
+                return refusal()
+            self.focus="Console"
+            capacity=max(1,(self.h-108)//8)
+            self.console_offset=max(0,min(max(0,len(self._console_rows())-capacity),self.console_offset+lines))
+        elif action=="focus":
+            target=body["target"]
+            if target not in ("Field","Console"):
+                return refusal()
+            self.focus=target
+        else:
+            key=body["key"]
+            if key not in ("ArrowLeft","ArrowRight","Home","End","Backspace","Delete","SelectAll","Escape","Tab"):
+                return refusal()
+            if key=="Tab":
+                self.focus="Console" if self.focus=="Field" else "Field"
+            elif self.focus!="Field":
+                return refusal("focus editor before editing")
+            elif key=="SelectAll":
+                self.anchor,self.caret=0,len(self.field)
+            elif key in ("Backspace","Delete"):
+                lo,hi=sorted((self.anchor,self.caret))
+                if lo==hi:
+                    lo=max(0,lo-1) if key=="Backspace" else lo
+                    hi=min(len(self.field),hi+1) if key=="Delete" else hi
+                self.field=self.field[:lo]+self.field[hi:]
+                self.anchor=self.caret=lo
+            elif key=="Escape":
+                self.anchor=self.caret
+            else:
+                self.caret=self.anchor={"ArrowLeft":max(0,self.caret-1),"ArrowRight":min(len(self.field),self.caret+1),"Home":0,"End":len(self.field)}[key]
+        self.paint()
+        return {"ok":True,"workspace":self.sense()["workspace"]}
 
     def run(self, command, *, timeout=15):
         result = self.runner.run(command, timeout)
         self.console = str(result.get("out") or result.get("error") or "")[-800:]
+        self.console_offset = 0
         self.focus = "Console"
         self.last_execution = result
         self.paint()
@@ -129,6 +300,9 @@ class DurableBoard(Board):
         if not isinstance(tags, (list, type(None))) or len(tags or []) > 32:
             return {"ok": False, "error": "invalid tags"}
         note = {"text": str(text)[:2000], "kind": str(kind)[:64], "tags": [str(t)[:128] for t in tags or []]}
+        if self._action_db is not None:
+            row = self._action_db.execute("INSERT INTO notes(body) VALUES(?)", (json.dumps(note),))
+            return {"ok": True, "note_id": row.lastrowid}
         with sqlite3.connect(self.path) as db:
             row = db.execute("INSERT INTO notes(body) VALUES(?)", (json.dumps(note),))
             return {"ok": True, "note_id": row.lastrowid}
@@ -158,8 +332,9 @@ class GovernedKernel:
             return 401, {"ok": False, "error": "authentication required"}
         return self.dispatch_role(method, target, body, "operator" if op else "observer")
 
-    def dispatch_role(self, method, target, body, role):
-        path = urlsplit(target).path
+    def dispatch_role(self, method, target, body, role, *, scope=None, mutation_paths=DURABLE_MUTATIONS):
+        parsed = urlsplit(target)
+        path = parsed.path
         if role not in ("operator", "observer"):
             return 403, {"ok": False, "error": "unknown role"}
         op = role == "operator"
@@ -171,30 +346,163 @@ class GovernedKernel:
             return 409, {"ok": False, "error": "seat identity mismatch"}
         if path == "/v1/vcomp/close":
             return 409, {"ok": False, "error": "seat lifecycle is managed by the operator"}
+        scope = scope if scope is not None else "role:" + role
         with self.lock:
-            started = time.monotonic()
-            self.board.last_execution = None
-            try:
-                status, result = self.kernel.handle(method, target, body)
-            except (ValueError, TypeError, OverflowError):
-                status, result = 400, {"ok": False, "error": "invalid request"}
-            if self.board.last_execution is not None:
-                result["execution"] = self.board.last_execution
-                result["ok"] = bool(self.board.last_execution.get("ok"))
-            receipt = {"schema": "vlaptop.receipt.v1", "id": uuid.uuid4().hex,
-                       "seat": self.board.seat, "path": path, "method": method,
-                       "role": "operator" if op else "observer",
-                       "time_ns": time.time_ns(), "elapsed_ms": round((time.monotonic()-started)*1000, 3),
-                       "status": status, "ok": bool(result.get("ok")),
-                       "result_sha256": digest(result)}
+            if method == "GET" and path == OPERATION_PATH:
+                query = parse_qs(parsed.query, keep_blank_values=True)
+                if query == {"recent": ["1"]}:
+                    # Discovery is metadata-only and scoped by the authenticated
+                    # seat/principal, not a client-provided identity.
+                    try:
+                        with sqlite3.connect(self.board.path) as db:
+                            rows = db.execute(
+                                "SELECT id,started_ns,finished_ns,status FROM operations WHERE scope=? "
+                                "ORDER BY started_ns DESC,id DESC LIMIT 20", (scope,)).fetchall()
+                            unresolved = db.execute(
+                                "SELECT id FROM operations WHERE scope=? AND finished_ns IS NULL "
+                                "ORDER BY started_ns DESC,id DESC LIMIT 1", (scope,)).fetchone()
+                    except sqlite3.Error:
+                        return 503, {"ok": False, "error": "operation journal unavailable"}
+                    entries = [{"id": ident, "started_ns": started,
+                                "state": "committed" if finished is not None else "uncertain",
+                                "finished_ns": finished, "http_status": status}
+                               for ident, started, finished, status in rows]
+                    return 200, {"ok": True, "recent": entries,
+                                 "unresolved_id": unresolved[0] if unresolved else None}
+                ids = query.get("id", [])
+                if set(query) != {"id"} or len(ids) != 1 or not OPERATION_ID.fullmatch(ids[0]):
+                    return 400, {"ok": False, "error": "invalid operation id"}
+                try:
+                    with sqlite3.connect(self.board.path) as db:
+                        existing = self.board.operation(scope, ids[0], db)
+                except (sqlite3.Error, ValueError):
+                    return 503, {"ok": False, "error": "operation journal unavailable"}
+                if existing is None:
+                    return 404, {"ok": False, "error": "operation not found"}
+                meta, response = existing
+                return 200, {"ok": True, "operation": meta, "response": response}
+
+            if getattr(self, "_board_unavailable", False):
+                return 503, {"ok": False, "error": "board unavailable until restart"}
+
+            if path == "/v2/seat/control" and "operation_id" not in body:
+                return 400, {"ok":False,"error":"durable operation id required"}
+            if "operation_id" in body:
+                ident = body["operation_id"]
+                if (method != "POST" or path not in mutation_paths or parsed.query or
+                        not isinstance(ident, str) or not OPERATION_ID.fullmatch(ident)):
+                    return 400, {"ok": False, "error": "invalid durable operation"}
+                content = {k: v for k, v in body.items() if k != "operation_id"}
+                return self._mutate(scope, ident, method, path, content, role)
+
+            status, result, receipt = self._invoke(method, target, body, role, mutation_paths=mutation_paths)
             self.board.persist(receipt)
             return status, {**result, "receipt": receipt}
 
+    def _invoke(self, method, target, body, role, *, mutation_paths=DURABLE_MUTATIONS):
+        started = time.monotonic()
+        self.board.last_execution = None
+        try:
+            if method == "POST" and target == "/v2/seat/control":
+                result = self.board.control(body)
+                status = 200 if result["ok"] else 400
+            else:
+                status, result = self.kernel.handle(method, target, body)
+        except (ValueError, TypeError, OverflowError):
+            status, result = 400, {"ok": False, "error": "invalid request"}
+        # For shell/term, result may be the SAME dict as last_execution.
+        # Never insert a self-reference: it would break both hashing and HTTP JSON.
+        result = dict(result)
+        if self.board.last_execution is not None:
+            result["execution"] = dict(self.board.last_execution)
+            result["ok"] = bool(self.board.last_execution.get("ok"))
+        if method == "GET" and urlsplit(target).path in ("/health", "/v1/screen/kernel"):
+            result["durable_operations"] = {
+                "schema": "vlaptop.operation.v1", "status_path": OPERATION_PATH,
+                "paths": sorted(mutation_paths), "max_operations": MAX_OPERATIONS,
+            }
+        receipt = {"schema": "vlaptop.receipt.v1", "id": uuid.uuid4().hex,
+                   "seat": self.board.seat, "path": urlsplit(target).path, "method": method,
+                   "role": role,
+                   "time_ns": time.time_ns(), "elapsed_ms": round((time.monotonic()-started)*1000, 3),
+                   "status": status, "ok": bool(result.get("ok")),
+                   "result_sha256": digest(result)}
+        return status, result, receipt
 
-def server(kernel, port=8789, *, portal=None):
+    def _mutate(self, scope, ident, method, path, body, role):
+        """Persist the intent BEFORE acting; never replay an uncertain operation.
+
+        Local board/note changes, response and receipt commit in one transaction.
+        A container might have executed before a crash; that outcome is deliberately
+        uncertain, not an assertion of exactly-once execution across external systems.
+        Caller already holds the seat's lock; one process per seat DB is required.
+        """
+        request_hash = digest({"method": method, "path": path, "body": body})
+        started = time.time_ns()
+        try:
+            with sqlite3.connect(self.board.path) as db:
+                db.execute("BEGIN IMMEDIATE")
+                existing = self.board.operation(scope, ident, db)
+                if existing is not None:
+                    meta, response = existing
+                    if meta["request_sha256"] != request_hash:
+                        return 409, {"ok": False, "error": "operation id already bound to another request"}
+                    if response is None:
+                        return 409, {"ok": False, "error": "operation outcome uncertain; do not replay",
+                                     "operation": meta}
+                    return meta["http_status"], response
+                if db.execute("SELECT count(*) FROM operations").fetchone()[0] >= MAX_OPERATIONS:
+                    return 429, {"ok": False, "error": "durable operation capacity reached; no action taken"}
+                db.execute("INSERT INTO operations(scope,id,request_sha256,started_ns) VALUES(?,?,?,?)",
+                           (scope, ident, request_hash, started))
+        except sqlite3.Error:
+            return 503, {"ok": False, "error": "operation journal unavailable; no action started"}
+
+        try:
+            with sqlite3.connect(self.board.path) as db:
+                db.execute("BEGIN IMMEDIATE")
+                self.board._action_db = db
+                status, result, receipt = self._invoke(method, path, body, role)
+                finished = time.time_ns()
+                operation = {"schema": "vlaptop.operation.v1", "id": ident,
+                             "request_sha256": request_hash, "started_ns": started,
+                             "state": "committed", "finished_ns": finished, "http_status": status}
+                receipt["operation_id"] = ident
+                receipt["request_sha256"] = request_hash
+                response = {**result, "receipt": receipt, "operation": operation}
+                self.board.persist(receipt, db)
+                db.execute(
+                    "UPDATE operations SET finished_ns=?,status=?,response=? WHERE scope=? AND id=?",
+                    (finished, status, json.dumps(response), scope, ident))
+            return status, response
+        except Exception:
+            # Never retry execution here. If commit succeeded but its acknowledgement
+            # was lost, a later GET/retry can still recover the committed record.
+            self.board._action_db = None
+            try:
+                self.board.restore()
+            except (sqlite3.Error, ValueError, KeyError, TypeError):
+                # In-memory state is now unsafe: refuse future operations until restart.
+                self._board_unavailable = True
+            return 503, {"ok": False, "error": "operation outcome uncertain; query operation before further action",
+                         "operation": {"schema": "vlaptop.operation.v1", "id": ident,
+                                       "request_sha256": request_hash, "state": "uncertain",
+                                       "started_ns": started}}
+        finally:
+            self.board._action_db = None
+
+
+def server(kernel, port=8789, *, portal=None, strict_loopback=False):
     class Handler(BaseHTTPRequestHandler):
         def handle_request(self):
             self.connection.settimeout(10)
+            if strict_loopback:
+                allowed={f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}"}
+                host=self.headers.get("Host","")
+                origin=self.headers.get("Origin")
+                if host not in allowed or (origin and origin!=f"http://{host}"):
+                    self.send_error(403,"Local desktop origin refused")
+                    return
             if portal is not None and self.command == 'GET' and self.path == '/':
                 raw = portal.encode('utf-8')
                 self.send_response(200)
@@ -222,6 +530,8 @@ def server(kernel, port=8789, *, portal=None):
             raw = json.dumps(result).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)

@@ -88,3 +88,31 @@ Auth: same-origin cookie, LAN, or a Pocket session. Hostname is not authority.
 ## License
 
 MIT. Inventor: Alfredo Medina / ItsNotAI Labs.
+
+## Governed action recovery
+
+On the authenticated [governed seat](PRODUCTION.md) and [Fleet](FLEET.md)
+hosts, agents can retain an operation ID before mutation and recover its
+original receipt after a lost response or restart. For example,
+`pc.remember("saved checkpoint", operation_id=checkpoint_id)` and
+`pc.operation(checkpoint_id)`. An uncertain operation cannot be silently
+replayed. This is an opt-in governed-host extension, not a change to the
+legacy screen kernel or a guarantee of exactly-once external execution.
+
+### Shared Fleet operator portal
+The operator portal now supports cursor movement, editor text selection and
+navigation, console scrolling, and durable action recovery from a phone or
+desktop browser. Fleet grants are seat-scoped and time-limited; observer
+grants cannot change seat state. This is a virtual framebuffer workspace,
+not a native OS desktop. Native device control remains separate in the
+standalone/Pocket host. See [production controls](PRODUCTION.md#virtual-workstation-input).
+
+### Optional owner-local Windows primary display
+The separate `python -m vlaptop.local_desktop` service is disabled by default,
+requires explicit startup consent, one locally approved foreground application
+process, and local operator/observer credentials,
+and binds to loopback only. It exposes frame-bound click, move, drag, scroll
+and printable literal typing, with durable native input receipts. Windows
+physical certification is pending; shared Fleet remains virtual-only. Read
+[owner-local setup and limits](PRODUCTION.md#owner-local-native-desktop-optional-windows-only)
+before starting it. No internet or phone-device tunnel is provided.
