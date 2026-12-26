@@ -208,3 +208,26 @@ focus; no transactional app-level effect is promised. Browser loopback
 certification is a synthetic adapter only, and an actual Windows owner
 fixture plus a secure paired-device transport remains required before broad
 native desktop use.
+
+### Virtual portal return-to-app input freshness
+
+The existing virtual Fleet portal invalidates the displayed frame's input
+readiness on `visibilitychange`, `pagehide`, and a persisted `pageshow`
+restoration. An old displayed image is explicitly stale; touch, keyboard
+send, pointer moves, and drag selection stay disabled. Old gestures are
+discarded and any held selection pointer capture released. Live view on
+requests a fresh frame immediately on visible return (after any already
+in-flight receipt or image work settles); Live view off requires a deliberate
+Refresh and does not start polling. A response or image decode started in a
+different connection/lifecycle cannot reopen input. Failed refresh remains
+blocked, and a tap made during the wait is never replayed.
+
+This is client-side lifecycle freshness only. Existing virtual API endpoints,
+normalized coordinate bodies, scoped operation receipts and the original
+layout remain unchanged. It does not provide server-side frame identity
+validation against concurrent actors changing a freshly displayed screen.
+The optional owner-local native desktop portal and chart host are separate
+and not modified. Fixture results use real loopback Chromium at desktop and
+mobile viewport sizes with controlled visibility/decode events; actual
+physical iPhone/Pocket app-switch, lock/unlock and served-version acceptance
+remain to be certified before deployment.
