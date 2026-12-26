@@ -113,9 +113,9 @@ class ChartWorkstation:
                                  "scope_count":len(allowed),"scope_sha256":catalog_digest(allowed),"trade_authority":False})
                 else:
                     matches=[r for r in allowed if r["id"]==asset]
-                    if snapshot["status"]!="fresh":result=err(409,"catalog stale or unavailable")
-                    elif revision is not None and revision!=snapshot["catalog_revision"]:result=err(409,"catalog revision changed")
-                    elif len(matches)!=1 or not matches[0]["chart_requestable"]:result=err(404,"market not currently chart-requestable")
+                    if snapshot["status"]!="fresh":result=(409,{"ok":False,"error":"catalog stale or unavailable","code":"catalog_unavailable","retry_after_seconds":snapshot.get("retry_after_seconds",60)})
+                    elif revision is not None and revision!=snapshot["catalog_revision"]:result=(409,{"ok":False,"error":"catalog revision changed","code":"catalog_revision_changed"})
+                    elif len(matches)!=1 or not matches[0]["chart_requestable"]:result=(404,{"ok":False,"error":"market not currently chart-requestable","code":"market_unavailable"})
                     else:
                         contract["catalog_market"]=matches[0]
                         contract["catalog_revision"]=snapshot["catalog_revision"]

@@ -79,23 +79,25 @@ def read_catalog(get_page):
 
 class MarketCatalog:
     def __init__(self,get_page=public_page,clock=time.time,*,mode="remote"):
-        self.get_page=get_page;self.clock=clock;self.mode=mode;self.lock=threading.Lock();self.data=None;self.last_attempt=None;self.last_failure=None
+        self.get_page=get_page;self.clock=clock;self.mode=mode;self.lock=threading.Lock();self.data=None;self.last_attempt=None;self.last_failure=None;self.retry_at=0
 
     def snapshot(self):
         with self.lock:
             now=int(self.clock())
-            if self.last_attempt is None or now-self.last_attempt>=60:
+            if (self.last_attempt is None or now-self.last_attempt>=60) and now>=self.retry_at:
                 try:
                     result=read_catalog(self.get_page)
                     result["fetched_at"]=utc(int(self.clock()))
-                    self.data=result;self.last_failure=None
-                except MarketDeferred as exc:self.last_failure=exc.reason
+                    self.data=result;self.last_failure=None;self.retry_at=0
+                except MarketDeferred as exc:
+                    self.last_failure=exc.reason;self.retry_at=int(self.clock())+max(60,exc.retry_after)
                 except subprocess.TimeoutExpired:self.last_failure="catalog timeout"
                 except subprocess.CalledProcessError as exc:self.last_failure="catalog timeout" if exc.returncode==28 else "catalog HTTP error" if exc.returncode==22 else "catalog transport error"
                 except (ValueError,TypeError,KeyError):self.last_failure="catalog validation failed"
                 except Exception:self.last_failure="catalog source unavailable"
                 self.last_attempt=int(self.clock())
+            retry_after=max(1,(self.last_attempt or now)+60-now,self.retry_at-now) if self.last_failure else 0
             if self.data is None:
                 return {"status":"unavailable","mode":self.mode,"markets":[],"remote_total":None,"error":self.last_failure,
-                        "catalog_revision":None,"catalog_sha256":None,"fetched_at":None}
-            return {**self.data,"mode":self.mode,"status":"stale" if self.last_failure else "fresh","error":self.last_failure}
+                        "catalog_revision":None,"catalog_sha256":None,"fetched_at":None,"retry_after_seconds":retry_after}
+            return {**self.data,"mode":self.mode,"status":"stale" if self.last_failure else "fresh","error":self.last_failure,"retry_after_seconds":retry_after}

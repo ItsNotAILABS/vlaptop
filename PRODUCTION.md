@@ -281,3 +281,23 @@ an already displayed read-only observation can remain visible until a refresh,
 disconnect or lifecycle invalidation. Browser clients must not treat prior
 market observations as executable quotes. The scheduler remains process-local;
 it is not suitable for distributed hosting without additional admission control.
+
+Catalog revision continuity: a stale client revision returns HTTP 409 with
+`code: "catalog_revision_changed"` (the prior human-readable error remains).
+The portal performs at most one scoped catalog read and one frame retry in that
+refresh cycle. It compares the previous exact ID, symbol, kind, venues, reported
+mint, requestability, ambiguity count, catalog mode, quote and scope. The same
+market and timeframe are preserved only if those fields match; unrelated
+catalog changes no longer force a manual refresh. The latest response is checked
+against that identity again. Removed, remapped, or ambiguous markets hide the
+frame and stop Live until the user explicitly selects a market; loading a new
+catalog never silently chooses another asset after initial connection.
+
+Catalog unavailability returns a typed 409 and a retry-after hint; shared
+catalog caching and provider governor remain in force. Repeated revision changes
+and temporary 429/outage defer further requests for at least 60 seconds (or the
+longer provider window); no repeated refresh burst from Live, manual Refresh,
+or app resume. Revoked / denied chart authorization and mismatched scope stop
+the chart and require reconnect rather than retrying. Existing session epoch,
+lifecycle and frame tickets reject delayed previous-seat responses. This is
+read-only observation resilience, not a trading or private data capability.
