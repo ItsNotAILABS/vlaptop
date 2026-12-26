@@ -35,7 +35,7 @@ def err(status, message):
     return status, {"ok": False, "error": message}
 
 class Fleet:
-    def __init__(self, root, admin):
+    def __init__(self, root, admin, *, chart_workstation=None):
         if len(admin) < 32:
             raise ValueError("admin token must be at least 32 characters")
         self.root = Path(root)
@@ -45,6 +45,7 @@ class Fleet:
         self.lock = threading.RLock()
         self.seats = {}
         self.rate = {}
+        self.chart_workstation = chart_workstation
         with self.db() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS seats(id TEXT PRIMARY KEY, name TEXT NOT NULL);
@@ -55,6 +56,8 @@ class Fleet:
                     action TEXT NOT NULL, subject TEXT NOT NULL, outcome TEXT NOT NULL);
             """)
 
+        if chart_workstation is not None:chart_workstation.attach(self)
+
     def db(self):
         db = sqlite3.connect(self.db_path, timeout=10)
         db.execute("PRAGMA foreign_keys=ON")
@@ -64,8 +67,8 @@ class Fleet:
         db.execute("INSERT INTO audit(time,action,subject,outcome) VALUES(?,?,?,?)",
                    (int(time.time()), action, subject, outcome))
 
-    def issue(self, db, seat, principal, role, ttl):
-        if not isinstance(principal, str) or not SAFE.fullmatch(principal) or role not in ("operator", "observer"):
+    def issue(self, db, seat, principal, role, ttl, *, chart=False):
+        if not isinstance(principal, str) or not SAFE.fullmatch(principal) or role not in (("chart",) if chart and self.chart_workstation is not None else ("operator", "observer")):
             raise ValueError("invalid principal or role")
         if type(ttl) is not int or not 1 <= ttl <= MAX_TTL:
             raise ValueError("invalid ttl")
@@ -79,6 +82,8 @@ class Fleet:
         return {"grant_id":ident,"seat":seat,"principal":principal,"role":role,"token":token,"expires":expires}
 
     def admin_dispatch(self, method, path, body):
+        if method=="POST" and path=="/v2/admin/chart-contract" and self.chart_workstation is not None:
+            return self.chart_workstation.admin(body)
         with self.db() as db:
             if method == "GET" and path == "/v2/admin/seats":
                 return 200, {"ok":True,"seats":[{"seat":r[0],"name":r[1]} for r in db.execute("SELECT id,name FROM seats ORDER BY id")]}
@@ -135,6 +140,11 @@ class Fleet:
                 self.rate={k:v for k,v in self.rate.items() if v[0]==minute}
             if count>120:
                 return err(429,"request quota exceeded")
+            if role=="chart":
+                if self.chart_workstation is None:return err(403,"chart workstation disabled")
+                if method=="GET" and path=="/v2/session":
+                    return 200,{"ok":True,"seat":seat,"principal":principal,"role":role,"expires":expires,"surface":"market-chart","execution":"disabled","native_desktop":False}
+                return self.chart_workstation.read(method,path,body,grant,digest)
             if method=="GET" and path=="/v2/session":
                 return 200,{"ok":True,"seat":seat,"principal":principal,"role":role,"expires":expires,"surface":"virtual-framebuffer","execution":"disabled","native_desktop":False}
             if (method,path) not in ROUTES:
@@ -154,7 +164,11 @@ class Fleet:
 
 def main():
     os.umask(0o077)
-    fleet=Fleet(os.environ.get("VLAPTOP_FLEET_DIR","fleet-data"),os.environ["VLAPTOP_ADMIN_TOKEN"])
+    chart=None
+    if os.environ.get("VLAPTOP_CHART_READ_ONLY")=="1":
+        from .chart_extension import ChartWorkstation
+        chart=ChartWorkstation()
+    fleet=Fleet(os.environ.get("VLAPTOP_FLEET_DIR","fleet-data"),os.environ["VLAPTOP_ADMIN_TOKEN"],chart_workstation=chart)
     portal=(Path(__file__).parent/"portal.html").read_text(encoding="utf-8")
     server(fleet,int(os.environ.get("VLAPTOP_PORT","8790")),portal=portal).serve_forever()
 

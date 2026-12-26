@@ -8,6 +8,9 @@ license = {text = "MIT"}
 authors = [{name = "ItsNotAI Labs"}]
 keywords = ["screen", "agent", "vlaptop", "touch", "phoneai", "pocket"]
 
+[project.optional-dependencies]
+charts = ["Pillow>=10.1,<14"]
+
 [project.scripts]
 vlaptop = "vlaptop.host:main"
 vlaptop-local-desktop = "vlaptop.local_desktop:main"

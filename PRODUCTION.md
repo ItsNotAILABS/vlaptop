@@ -231,3 +231,53 @@ and not modified. Fixture results use real loopback Chromium at desktop and
 mobile viewport sizes with controlled visibility/decode events; actual
 physical iPhone/Pocket app-switch, lock/unlock and served-version acceptance
 remain to be certified before deployment.
+
+### Optional read-only market workstation (same Fleet; default off)
+
+The canonical virtual portal and native opt-in separation are preserved. With no
+setting, Fleet creates the original tables only, does not mount chart contract
+issuance/reads, and refuses previously issued chart-role credentials. Operator
+and observer sessions retain their existing responses, durable controls and
+receipt paths. The owner-local native service is not involved.
+
+The optional module is a **public market observation surface**, not financial
+authority or proof of ownership of an Arena account. A Fleet administrator binds
+one existing seat ID and principal to one exact account label and explicit market
+IDs (or an explicit all-current-public catalog scope). Issue a separate chart-role
+credential with the existing grant TTL and revoke it with the existing admin
+revocation route. Chart grants cannot access the virtual desktop, input, private
+notes, shell, native service, financial order paths, or grant creation. Operator
+and observer grants cannot access chart routes. Requests are scoped to the exact
+seat, principal and immutable account label; revocation is checked again after
+network/render work. No new source of private account information or trading
+credentials exists.
+
+Install the optional chart dependency (`pip install 'vlaptop[charts]'`) only when
+reviewing the feature. Startup opt-in is `VLAPTOP_CHART_READ_ONLY=1` on the
+existing Fleet application; do not set on a hosted service until asset/data rights,
+isolated end-to-end host availability, per-IP distributed quota enforcement and
+owner-approved release are verified. Internal Coinbase fallback stays disabled
+at startup and only exists for the previous programmatic double opt-in research
+path. No provider is called merely by constructing the extension. The test suite
+injects synthetic catalog and candle/depth data; no live market data is fetched.
+
+A chart-authenticated session opens the existing portal in a read-only market
+view. Select exact authorized symbols from the searchable current catalog, or the
+multi-timeframe 1h/15m/5m composite; the displayed JPEG is the actual server-rendered
+frame from the same structured snapshot. The agent receives the underlying
+candles/indicators and provenance via the existing scoped chart endpoints
+`/v2/chart/frame` and `/v2/chart/workstation`; the standard portal validates frame
+identity, increasing sequence, exact market/catalog revision and JPEG hash.
+No TradingView script is added to the canonical host; this is a server-rendered
+market framebuffer. The separate existing interactive chart renderer remains
+available in the isolated chart research build and is not silently substituted.
+
+The existing session epoch, visibility lifecycle and frame tickets now also
+protect chart sessions: when backgrounded, chart display is hidden; Live resumes
+with a current frame, manual mode requires explicit Refresh. A late decode from
+a disconnected session cannot present another seat's display. A failed or revoked
+chart request shows no verified frame. Credential revocation is not push-based;
+an already displayed read-only observation can remain visible until a refresh,
+disconnect or lifecycle invalidation. Browser clients must not treat prior
+market observations as executable quotes. The scheduler remains process-local;
+it is not suitable for distributed hosting without additional admission control.
