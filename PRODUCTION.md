@@ -455,3 +455,20 @@ This does not change the host's durable operation, frame freshness, scope,
 or native opt-in policy. The desktop fixture renders a synthetic tall
 image with real browser pointer events; no physical native device or
 iPhone hardware certification is implied.
+
+### Virtual Fleet quota continuity
+
+An actual scoped Fleet request-quota 429 includes a bounded
+`retry_after_seconds` hint to the next server minute. The existing general
+operator/observer portal uses a current-session monotonic cooldown:
+Live observation waits rather than repeatedly polling, read controls
+and mutations stay paused, and stale visual input remains blocked until
+a new decoded frame after reset. Manual refresh and app hide/return do
+not bypass cooldown. Drafts and prior receipts remain available for
+reconciliation; a mutation with a valid pre-admission proof is still
+definitely not started, while missing/malformed proof remains uncertain
+and never retries. Explicit disconnect/re-authentication remains
+available; stale responses from earlier sessions cannot pause a new
+session. No chart scheduler/native-portal authority or server quota
+limit is changed. A local cooldown is not a distributed admission
+system; the Fleet server remains authoritative across viewers.
