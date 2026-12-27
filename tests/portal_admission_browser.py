@@ -1,5 +1,7 @@
 """Real Fleet portal: definitive pre-admission refusal never traps the operator."""
 import os,time
+from types import SimpleNamespace
+import vlaptop.fleet as fleet_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -64,16 +66,24 @@ with sync_playwright() as p:
     page.locator("#save").click();ready();assert len(writes)==n+2;expect("","unsent-keys")
     drafts("quota-draft","quota-keys");n=len(writes)
     def quota(route):
-     fleet.rate[b["grant_id"]]=(int(time.time())//60,120)
-     capture(route)
-     fleet.rate.pop(b["grant_id"],None)
+     # Actual Fleet gate, a near-boundary quota window to avoid a long fixture.
+     clock=int(time.time())//60*60+57
+     fleet_module.time=SimpleNamespace(time=lambda:clock)
+     try:
+      fleet.rate[b["grant_id"]]=(clock//60,120)
+      capture(route)
+     finally:
+      fleet.rate.pop(b["grant_id"],None);fleet_module.time=time
     page.route("**/v1/vcomp/memory",quota,times=1);page.locator("#save").click()
     wait(page,"()=>document.querySelector('#status').textContent.includes('quota exceeded') && !document.querySelector('#connect').disabled")
-    assert len(writes)==n+1 and not page.locator("#save").is_disabled()
+    assert len(writes)==n+1 and page.locator("#save").is_disabled()
+    assert "not started" in page.locator("#operation").inner_text()
     refused=writes[-1]["operation_id"]
     assert rejections[-1][0]==429 and rejections[-1][1]["admission"]["operation_id"]==refused
     assert operation(b,refused)[0]==404;expect("quota-draft","quota-keys")
     assert [x["text"] for x in notes(b)]==["committed-prev","not-admitted"]
+    wait(page,"()=>!document.querySelector('#refresh').disabled")
+    page.locator("#refresh").click();ready();expect("quota-draft","quota-keys")
     # A malformed proof may not untrap an unknown operation; fail closed.
     page.locator("#disconnect").click();connect(c);ready();drafts("unknown-refusal","unknown-keys");revoke(c)
     def corrupt(route):

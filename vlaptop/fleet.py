@@ -147,14 +147,16 @@ class Fleet:
             if grant is None:
                 return admission_refusal(401,"invalid or expired credential",method,target,body,"credential")
             ident,seat,principal,role,expires = grant
-            minute = int(time.time())//60
+            now = int(time.time())
+            minute = now//60
             prev,count = self.rate.get(ident,(minute,0))
             count = count+1 if prev==minute else 1
             self.rate[ident]=(minute,count)
             if len(self.rate)>MAX_SEATS*MAX_GRANTS*2:
                 self.rate={k:v for k,v in self.rate.items() if v[0]==minute}
             if count>120:
-                return admission_refusal(429,"request quota exceeded",method,target,body,"quota")
+                status,result=admission_refusal(429,"request quota exceeded",method,target,body,"quota")
+                return status,{**result,"retry_after_seconds":60-now%60}
             if role=="chart":
                 if self.chart_workstation is None:return err(403,"chart workstation disabled")
                 if method=="GET" and path=="/v2/session":

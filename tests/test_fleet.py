@@ -69,7 +69,7 @@ def test_admission_refusal_is_exact_pre_dispatch_only(tmp_path):
         assert status==401 and "admission" not in body
     f.rate[new["grant_id"]]=(int(time.time())//60,120)
     status,body=f.dispatch("POST",path,request,new["token"])
-    assert status==429 and body["admission"]["reason"]=="quota"
+    assert status==429 and body["admission"]["reason"]=="quota" and 1<=body["retry_after_seconds"]<=60
     f.rate.pop(new["grant_id"],None)
     assert f.dispatch("GET","/v1/vcomp/operation?id="+request["operation_id"],{},new["token"])[0]==404
     assert f.dispatch("GET",path,{},new["token"])[1]["notes"]==[]
