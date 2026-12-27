@@ -208,9 +208,9 @@ document.addEventListener("visibilitychange",()=>{if(document.hidden)suspendView
 if(typeof window!=="undefined"){window.addEventListener("pagehide",suspendView);window.addEventListener("pageshow",ev=>{if(ev.persisted)resumeView();});}
 e("expand").onclick=async()=>{if(!frameReady)return;const panel=e("screen-panel");if(document.fullscreenElement){await document.exitFullscreen();return;}if(panel.requestFullscreen){try{await panel.requestFullscreen();return;}catch(_){}}
 panel.classList.toggle("expanded");e("expand").textContent=panel.classList.contains("expanded")?"Close expanded view":"Expand screen";};
-document.addEventListener("fullscreenchange",()=>{e("expand").textContent=document.fullscreenElement?"Close expanded view":"Expand screen";});
+document.addEventListener("fullscreenchange",()=>{cancelGeometryGesture();e("expand").textContent=document.fullscreenElement?"Close expanded view":"Expand screen";});
 
-e("screen").onclick=ev=>{const intent=tapIntent;tapIntent=null;if(!intent||!inputReady()||gestureNow()-intent.endedAt<0||gestureNow()-intent.endedAt>=TAP_WINDOW_MS||ev.isTrusted===false||(typeof ev.pointerId==="number"&&ev.pointerId!==intent.pointerId)||(Number.isFinite(ev.timeStamp)&&Number.isFinite(intent.timeStamp)&&Math.abs(ev.timeStamp-intent.timeStamp)>1000)||intent.lifecycle!==lifecycle||intent.ticket!==frameTicket||intent.epoch!==epoch||intent.mode!=="tap")return;if(workspace&&e("pointer-mode").value!=="tap")return;return work(async (n,g)=>{const d=await mutate("/v1/screen/touch",{...intent.point,which:"machine"},n);if(n===epoch&&g===lifecycle&&d?.ok!==false)await frame(n,g);});};
+e("screen").onclick=ev=>{const intent=tapIntent;tapIntent=null;if(!intent||!inputReady()||gestureNow()-intent.endedAt<0||gestureNow()-intent.endedAt>=TAP_WINDOW_MS||ev.isTrusted===false||(typeof ev.pointerId==="number"&&ev.pointerId!==intent.pointerId)||(Number.isFinite(ev.timeStamp)&&Number.isFinite(intent.timeStamp)&&Math.abs(ev.timeStamp-intent.timeStamp)>1000)||intent.lifecycle!==lifecycle||intent.ticket!==frameTicket||intent.epoch!==epoch||intent.mode!=="tap")return;if(!sameScreenGeometry(intent.geometry,screenGeometry())){e("status").textContent="Display moved or resized · start a new gesture";return;}if(workspace&&e("pointer-mode").value!=="tap")return;return work(async (n,g)=>{const d=await mutate("/v1/screen/touch",{...intent.point,which:"machine"},n);if(n===epoch&&g===lifecycle&&d?.ok!==false)await frame(n,g);});};
 e("type").onclick=()=>{if(!inputReady())return;return work(async (n,g)=>{const draft=draftSnapshot("text");const d=await mutate("/v1/screen/type",{text:draft.value,click_first:false,submit:false},n,draft);if(n===epoch&&d?.ok!==false&&g===lifecycle)await frame(n,g);});};
 e("text").onkeydown=ev=>{if(ev.key==="Enter"&&!ev.isComposing&&!e("type").disabled){ev.preventDefault();e("type").onclick();}};
 e("save").onclick=()=>work(async n=>{const draft=draftSnapshot("note");await mutate("/v1/vcomp/memory",{text:draft.value},n,draft);});
@@ -219,10 +219,40 @@ e("recall").onclick=()=>work(async n=>{const data=await api("/v1/vcomp/memory");
 function updateWorkspace(w){workspace=w?.schema==="vlaptop.workspace.v1";e("workspace-info").textContent=workspace?"Focused "+w.focus+" · caret "+w.caret+" · selection "+Math.abs(w.caret-w.anchor)+" · console offset "+w.console_offset:"Workspace controls unavailable";controls();}
 async function workspaceAction(body,n,g){const d=await mutate("/v2/seat/control",body,n);if(n!==epoch||g!==lifecycle)return;if(d.ok===false){e("status").textContent=d.error||"Control refused";return;}updateWorkspace(d.workspace);await frame(n,g);}
 for(const [id,body] of Object.entries(actions))e(id).onclick=()=>{if(workspace&&inputReady())return work((n,g)=>workspaceAction(body,n,g));};
-function coordinate(ev){const t=e("screen"),r=t.getBoundingClientRect();if(t.clientWidth<=0||t.clientHeight<=0)return null;return {nx:Math.max(0,Math.min(.9999,(ev.clientX-r.left-t.clientLeft)/t.clientWidth)),ny:Math.max(0,Math.min(.9999,(ev.clientY-r.top-t.clientTop)/t.clientHeight))};}
-e("screen").onpointerdown=ev=>{clearGesture();if(!inputReady()||ev.isPrimary===false||(typeof ev.button==="number"&&ev.button!==0))return;const point=coordinate(ev);if(!point)return;const mode=workspace?e("pointer-mode").value:"tap";gesture={mode,point,pointerId:ev.pointerId,epoch,lifecycle,ticket:frameTicket,startedAt:gestureNow()};if(mode==="select"){e("screen").setPointerCapture?.(ev.pointerId);ev.preventDefault();}};
+// Bind a gesture to the displayed content, not just to the host frame.
+// CSS pixels can move/resize while a pointer is held (rotation, scrolling,
+// expanded view, responsive reflow). The old coordinates must not be reused.
+function screenGeometry(){
+ const t=e("screen"),r=t.getBoundingClientRect(),s=typeof getComputedStyle==="function"?getComputedStyle(t):null;
+ const border=(value,fallback)=>Number.isFinite(parseFloat(value))?parseFloat(value):fallback;
+ const left=border(s?.borderLeftWidth,t.clientLeft),right=border(s?.borderRightWidth,t.clientLeft);
+ const top=border(s?.borderTopWidth,t.clientTop),bottom=border(s?.borderBottomWidth,t.clientTop);
+ let x=r.left+left,y=r.top+top,w=r.width-left-right,h=r.height-top-bottom;
+ if(![x,y,w,h].every(Number.isFinite)||w<=0||h<=0)return null;
+ // The virtual portal uses object-fit:fill.
+ const vp=typeof window!=="undefined"?window.visualViewport:null;
+ return {x,y,w,h,scale:vp?.scale??1,offsetX:vp?.offsetLeft??0,offsetY:vp?.offsetTop??0};
+}
+function sameScreenGeometry(a,b){return !!a&&!!b&&Object.keys(a).every(k=>a[k]===b[k]);}
+function cancelGeometryGesture(){if(gesture||tapIntent){clearGesture();e("status").textContent="Display moved or resized · start a new gesture";}}
+function coordinate(ev,box=screenGeometry()){
+ if(!box)return null;const x=(ev.clientX-box.x)/box.w,y=(ev.clientY-box.y)/box.h;
+ return x>=0&&x<1&&y>=0&&y<1?{nx:x,ny:y}:null;
+}
+
+e("screen").onpointerdown=ev=>{clearGesture();if(!inputReady()||ev.isPrimary===false||ev.isTrusted===false||(typeof ev.button==="number"&&ev.button!==0))return;const geometry=screenGeometry(),point=coordinate(ev,geometry);if(!point)return;const mode=workspace?e("pointer-mode").value:"tap";gesture={mode,point,geometry,pointerId:ev.pointerId,epoch,lifecycle,ticket:frameTicket,startedAt:gestureNow()};if(mode==="select"){try{e("screen").setPointerCapture?.(ev.pointerId);}catch(_){clearGesture();return;}ev.preventDefault();}};
 e("pointer-mode").onchange=clearGesture;
 e("screen").onpointercancel=clearGesture;
-e("screen").onpointerup=ev=>{const start=gesture;clearGesture();if(!start||!inputReady()||start.pointerId!==ev.pointerId||start.epoch!==epoch||start.lifecycle!==lifecycle||start.ticket!==frameTicket||gestureNow()-start.startedAt<0||gestureNow()-start.startedAt>=GESTURE_WINDOW_MS)return;const end=coordinate(ev);if(!end)return;const mode=workspace?e("pointer-mode").value:"tap";if(mode!==start.mode)return;if(mode==="tap"){tapIntent={...start,point:end,timeStamp:ev.timeStamp,endedAt:gestureNow()};return;}if(mode==="move")return work((n,g)=>workspaceAction({action:"move",...end},n,g));if(mode==="select")return work((n,g)=>workspaceAction({action:"select",...start.point,end_nx:end.nx,end_ny:end.ny},n,g));};
+e("screen").onlostpointercapture=()=>{if(gesture)clearGesture();};
+e("screen").onpointerup=ev=>{const start=gesture;clearGesture();if(!start||!inputReady()||ev.isTrusted===false||start.pointerId!==ev.pointerId||start.epoch!==epoch||start.lifecycle!==lifecycle||start.ticket!==frameTicket||gestureNow()-start.startedAt<0||gestureNow()-start.startedAt>=GESTURE_WINDOW_MS)return;if(!sameScreenGeometry(start.geometry,screenGeometry())){e("status").textContent="Display moved or resized · start a new gesture";return;}const end=coordinate(ev,start.geometry);if(!end)return;const mode=workspace?e("pointer-mode").value:"tap";if(mode!==start.mode)return;if(mode==="tap"){tapIntent={...start,point:end,timeStamp:ev.timeStamp,endedAt:gestureNow()};return;}if(mode==="move")return work((n,g)=>workspaceAction({action:"move",...end},n,g));if(mode==="select")return work((n,g)=>workspaceAction({action:"select",...start.point,end_nx:end.nx,end_ny:end.ny},n,g));};
+if(typeof window!=="undefined"){
+ window.addEventListener("resize",cancelGeometryGesture);window.addEventListener("orientationchange",cancelGeometryGesture);
+ window.addEventListener("scroll",cancelGeometryGesture,{passive:true,capture:true});
+ window.visualViewport?.addEventListener("resize",cancelGeometryGesture);
+ window.visualViewport?.addEventListener("scroll",cancelGeometryGesture);
+}
+if(typeof ResizeObserver==="function")new ResizeObserver(()=>{
+ const held=gesture||tapIntent;if(held&&!sameScreenGeometry(held.geometry,screenGeometry()))cancelGeometryGesture();
+}).observe(e("screen"));
 controls();
 </script></body></html>

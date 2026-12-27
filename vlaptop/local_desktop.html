@@ -54,7 +54,29 @@ e("disconnect").onclick=()=>{epoch++;lifecycle++;workTicket++;busy=false;e("toke
 e("refresh").onclick=()=>work(refresh);e("mode").onchange=()=>{clearGesture();controls();};e("scroll").onchange=clearGesture;setInterval(controls,1000);
 document.addEventListener("visibilitychange",()=>{if(document.hidden)suspendView();else resumeView();});
 window.addEventListener("pagehide",suspendView);window.addEventListener("pageshow",ev=>{if(ev.persisted)resumeView();});
-function point(ev){const t=e("screen"),r=t.getBoundingClientRect(),ratio=t.naturalWidth/t.naturalHeight;const w=Math.min(t.clientWidth,t.clientHeight*ratio),h=w/ratio;const x=(ev.clientX-r.left-t.clientLeft-(t.clientWidth-w)/2)/w,y=(ev.clientY-r.top-t.clientTop-(t.clientHeight-h)/2)/h;return x>=0&&x<1&&y>=0&&y<1?{nx:x,ny:y}:null;}
+// Bind a gesture to the displayed content, not just to the host frame.
+// CSS pixels can move/resize while a pointer is held (rotation, scrolling,
+// expanded view, responsive reflow). The old coordinates must not be reused.
+function screenGeometry(){
+ const t=e("screen"),r=t.getBoundingClientRect(),s=typeof getComputedStyle==="function"?getComputedStyle(t):null;
+ const border=(value,fallback)=>Number.isFinite(parseFloat(value))?parseFloat(value):fallback;
+ const left=border(s?.borderLeftWidth,t.clientLeft),right=border(s?.borderRightWidth,t.clientLeft);
+ const top=border(s?.borderTopWidth,t.clientTop),bottom=border(s?.borderBottomWidth,t.clientTop);
+ let x=r.left+left,y=r.top+top,w=r.width-left-right,h=r.height-top-bottom;
+ if(![x,y,w,h].every(Number.isFinite)||w<=0||h<=0)return null;
+ // Native display uses object-fit:contain; only actual image pixels are active.
+ const ratio=t.naturalWidth/t.naturalHeight;if(!Number.isFinite(ratio)||ratio<=0)return null;
+ const iw=Math.min(w,h*ratio),ih=iw/ratio;x+=(w-iw)/2;y+=(h-ih)/2;w=iw;h=ih;
+ const vp=typeof window!=="undefined"?window.visualViewport:null;
+ return {x,y,w,h,scale:vp?.scale??1,offsetX:vp?.offsetLeft??0,offsetY:vp?.offsetTop??0};
+}
+function sameScreenGeometry(a,b){return !!a&&!!b&&Object.keys(a).every(k=>a[k]===b[k]);}
+function cancelGeometryGesture(){if(drag){clearGesture();e("status").textContent="Display moved or resized · start a new gesture";}}
+function point(ev,box=screenGeometry()){
+ if(!box)return null;const x=(ev.clientX-box.x)/box.w,y=(ev.clientY-box.y)/box.h;
+ return x>=0&&x<1&&y>=0&&y<1?{nx:x,ny:y}:null;
+}
+
 async function input(body,n,g,expected){
  if(n!==epoch||g!==lifecycle||frame!==expected||!frameAllowed()||!caps.includes(body.action))return;
  const op=crypto.randomUUID(),frameId=frame.frame_id;retain(op,true);if(body.action==="write")e("text").value="";clearFrame("Input sent · verify receipt");e("operation").textContent="Awaiting input receipt";
@@ -69,9 +91,16 @@ e("recover").onclick=()=>work(async(n,g)=>{
  retain(id,false);e("operation").textContent="Recovered committed adapter receipt "+d.response.receipt.id;if(g===lifecycle&&visible())await refresh(n,g);
  }catch(err){if(n!==epoch)return;/* Missing receipt remains uncertain; no replay. */throw err;}
 });
-e("screen").onpointerdown=ev=>{clearGesture();if(!inputReady()||ev.isPrimary===false||ev.isTrusted===false||(typeof ev.button==="number"&&ev.button!==0))return;const p=point(ev);if(!p)return;drag={point:p,pointerId:ev.pointerId,epoch,lifecycle,frame,mode:e("mode").value,lines:Number(e("scroll").value)};try{e("screen").setPointerCapture?.(ev.pointerId);}catch(_){clearGesture();return;}ev.preventDefault();};
+e("screen").onpointerdown=ev=>{clearGesture();if(!inputReady()||ev.isPrimary===false||ev.isTrusted===false||(typeof ev.button==="number"&&ev.button!==0))return;const geometry=screenGeometry(),p=point(ev,geometry);if(!p)return;drag={point:p,geometry,pointerId:ev.pointerId,epoch,lifecycle,frame,mode:e("mode").value,lines:Number(e("scroll").value)};try{e("screen").setPointerCapture?.(ev.pointerId);}catch(_){clearGesture();return;}ev.preventDefault();};
 e("screen").onpointercancel=clearGesture;
 e("screen").onlostpointercapture=clearGesture;
-e("screen").onpointerup=ev=>{const start=drag;clearGesture();if(!start||!inputReady()||ev.isTrusted===false||start.pointerId!==ev.pointerId||start.epoch!==epoch||start.lifecycle!==lifecycle||start.frame!==frame||start.mode!==e("mode").value||start.lines!==Number(e("scroll").value))return;const p=point(ev);if(!p)return;const action=start.mode;let body={action,...p};if(action==="drag")body={action,...start.point,end_nx:p.nx,end_ny:p.ny};if(action==="scroll")body.lines=start.lines;return work((n,g)=>input(body,n,g,start.frame));};
-e("write").onclick=ev=>{if(ev?.isTrusted===false||!inputReady())return;const text=e("text").value,expected=frame;return work(async(n,g)=>{if(!/^[ -~]{1,256}$/.test(text))throw Error("Printable ASCII only");await input({action:"write",text},n,g,expected);});};controls();
+e("screen").onpointerup=ev=>{const start=drag;clearGesture();if(!start||!inputReady()||ev.isTrusted===false||start.pointerId!==ev.pointerId||start.epoch!==epoch||start.lifecycle!==lifecycle||start.frame!==frame||start.mode!==e("mode").value||start.lines!==Number(e("scroll").value))return;if(!sameScreenGeometry(start.geometry,screenGeometry())){e("status").textContent="Display moved or resized · start a new gesture";return;}const p=point(ev,start.geometry);if(!p)return;const action=start.mode;let body={action,...p};if(action==="drag")body={action,...start.point,end_nx:p.nx,end_ny:p.ny};if(action==="scroll")body.lines=start.lines;return work((n,g)=>input(body,n,g,start.frame));};
+e("write").onclick=ev=>{if(ev?.isTrusted===false||!inputReady())return;const text=e("text").value,expected=frame;return work(async(n,g)=>{if(!/^[ -~]{1,256}$/.test(text))throw Error("Printable ASCII only");await input({action:"write",text},n,g,expected);});};
+window.addEventListener("resize",cancelGeometryGesture);window.addEventListener("orientationchange",cancelGeometryGesture);
+window.addEventListener("scroll",cancelGeometryGesture,{passive:true,capture:true});
+window.visualViewport?.addEventListener("resize",cancelGeometryGesture);window.visualViewport?.addEventListener("scroll",cancelGeometryGesture);
+if(typeof ResizeObserver==="function")new ResizeObserver(()=>{
+ if(drag&&!sameScreenGeometry(drag.geometry,screenGeometry()))cancelGeometryGesture();
+}).observe(e("screen"));
+controls();
 </script></body></html>

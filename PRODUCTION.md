@@ -440,3 +440,18 @@ No automatic retry occurs. Missing, malformed or lost proof and a
 generic 404 remain uncertain and fail closed; absence alone cannot
 disprove a delayed mutation. No account data is emitted in an
 unauthenticated refusal.
+
+### Responsive pointer geometry
+
+A virtual selection/move/tap or explicitly owner-local pointer gesture is
+bound to the rendered image's exact CSS content rectangle at pointer-down,
+as well as its existing frame/session/lifecycle checks. Native contain
+letterboxing is excluded from the active pixel rectangle; fractional
+CSS sizing is used rather than rounded client dimensions. Layout changes,
+viewport resize/orientation/scroll, fullscreen and observed image size
+changes cancel a held gesture or delayed tap, requiring a deliberate new
+gesture. Press and release outside actual pixels never clamp to an edge.
+This does not change the host's durable operation, frame freshness, scope,
+or native opt-in policy. The desktop fixture renders a synthetic tall
+image with real browser pointer events; no physical native device or
+iPhone hardware certification is implied.
