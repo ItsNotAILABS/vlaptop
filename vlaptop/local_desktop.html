@@ -91,10 +91,19 @@ e("recover").onclick=()=>work(async(n,g)=>{
  retain(id,false);e("operation").textContent="Recovered committed adapter receipt "+d.response.receipt.id;if(g===lifecycle&&visible())await refresh(n,g);
  }catch(err){if(n!==epoch)return;/* Missing receipt remains uncertain; no replay. */throw err;}
 });
-e("screen").onpointerdown=ev=>{clearGesture();if(!inputReady()||ev.isPrimary===false||ev.isTrusted===false||(typeof ev.button==="number"&&ev.button!==0))return;const geometry=screenGeometry(),p=point(ev,geometry);if(!p)return;drag={point:p,geometry,pointerId:ev.pointerId,epoch,lifecycle,frame,mode:e("mode").value,lines:Number(e("scroll").value)};try{e("screen").setPointerCapture?.(ev.pointerId);}catch(_){clearGesture();return;}ev.preventDefault();};
+// The desktop adapter always receives an explicit action. In Tap mode a
+// release after a swipe is not a click, even if the pointer returned to its
+// starting point or the browser did not send a final pointermove.
+function leftTapArea(start,ev){
+ const outside=p=>Math.hypot(p.clientX-start.clientX,p.clientY-start.clientY)>start.tapSlop;
+ return outside(ev)||(ev.getCoalescedEvents?.()??[]).some(outside);
+}
+function cancelTapTravel(){clearGesture();e("status").textContent="Pointer moved · tap again or choose Drag";}
+e("screen").onpointerdown=ev=>{clearGesture();if(!inputReady()||ev.isPrimary===false||ev.isTrusted===false||(typeof ev.button==="number"&&ev.button!==0))return;const geometry=screenGeometry(),p=point(ev,geometry);if(!p)return;drag={point:p,geometry,pointerId:ev.pointerId,epoch,lifecycle,frame,mode:e("mode").value,lines:Number(e("scroll").value),clientX:ev.clientX,clientY:ev.clientY,tapSlop:ev.pointerType==="touch"?12:6};try{e("screen").setPointerCapture?.(ev.pointerId);}catch(_){clearGesture();return;}ev.preventDefault();};
+e("screen").onpointermove=ev=>{if(drag?.mode==="tap"&&drag.pointerId===ev.pointerId&&ev.isTrusted!==false&&leftTapArea(drag,ev))cancelTapTravel();};
 e("screen").onpointercancel=clearGesture;
 e("screen").onlostpointercapture=clearGesture;
-e("screen").onpointerup=ev=>{const start=drag;clearGesture();if(!start||!inputReady()||ev.isTrusted===false||start.pointerId!==ev.pointerId||start.epoch!==epoch||start.lifecycle!==lifecycle||start.frame!==frame||start.mode!==e("mode").value||start.lines!==Number(e("scroll").value))return;if(!sameScreenGeometry(start.geometry,screenGeometry())){e("status").textContent="Display moved or resized · start a new gesture";return;}const p=point(ev,start.geometry);if(!p)return;const action=start.mode;let body={action,...p};if(action==="drag")body={action,...start.point,end_nx:p.nx,end_ny:p.ny};if(action==="scroll")body.lines=start.lines;return work((n,g)=>input(body,n,g,start.frame));};
+e("screen").onpointerup=ev=>{const start=drag;clearGesture();if(!start||!inputReady()||ev.isTrusted===false||start.pointerId!==ev.pointerId||start.epoch!==epoch||start.lifecycle!==lifecycle||start.frame!==frame||start.mode!==e("mode").value||start.lines!==Number(e("scroll").value))return;if(!sameScreenGeometry(start.geometry,screenGeometry())){e("status").textContent="Display moved or resized · start a new gesture";return;}if(start.mode==="tap"&&leftTapArea(start,ev)){cancelTapTravel();return;}const p=point(ev,start.geometry);if(!p)return;const action=start.mode;let body={action,...p};if(action==="drag")body={action,...start.point,end_nx:p.nx,end_ny:p.ny};if(action==="scroll")body.lines=start.lines;return work((n,g)=>input(body,n,g,start.frame));};
 e("write").onclick=ev=>{if(ev?.isTrusted===false||!inputReady())return;const text=e("text").value,expected=frame;return work(async(n,g)=>{if(!/^[ -~]{1,256}$/.test(text))throw Error("Printable ASCII only");await input({action:"write",text},n,g,expected);});};
 window.addEventListener("resize",cancelGeometryGesture);window.addEventListener("orientationchange",cancelGeometryGesture);
 window.addEventListener("scroll",cancelGeometryGesture,{passive:true,capture:true});
