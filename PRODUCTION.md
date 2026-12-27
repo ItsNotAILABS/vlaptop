@@ -403,3 +403,23 @@ display drafts and handoff, and an out-of-date authentication response
 cannot restore them. Input fields are disabled while connecting and for
 non-operators. No operation is resent, and the original frame freshness
 and committed-receipt gates remain in force.
+
+### Shared Fleet transport liveness and authorization
+
+The original general portal bounds each virtual request including response
+body reading: eight seconds for observations/session/receipt reads and
+fifteen seconds for mutations. A timed-out read releases the busy state
+without enabling stale-frame input. A timed-out mutation remains uncertain
+with its existing durable operation ID; only receipt discovery/recovery
+can reconcile it, never automatic resend. Explicit Disconnect aborts
+outstanding virtual requests and fences late responses.
+
+A 401 from the current authenticated virtual operator or observer stops
+Live polling, hides the previous framebuffer and notes, removes the
+authenticated session indicator and disables controls until a fresh
+credential is supplied. Unsent operator drafts are held only by the
+existing exact-scope handoff; pending receipt metadata is retained for
+same-operator reconnect. Old-session failures cannot invalidate a newer
+session. This is an observed-authorization fence, not a remote instantaneous
+revocation signal when no requests run. Chart-specific scheduling and
+the separate native desktop are unchanged.

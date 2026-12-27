@@ -16,7 +16,7 @@ function context(initialRole="operator"){
   else throw Error(path);
   return {ok:true,json:async()=>data};
  };
- const storage=new Map(), c=vm.createContext({document:doc,window:{addEventListener:(k,f)=>windowEvents[k]=f},fetch,sessionStorage:{setItem:(k,v)=>storage.set(k,v),getItem:k=>storage.get(k)},crypto:{randomUUID:()=>String(writes.length+1)},URL:{createObjectURL:()=>"blob:fixture-"+(++blob),revokeObjectURL(){}},Blob,Uint8Array,atob,console,setTimeout:(f)=>{scheduled.set(++seq,f);return seq;},clearTimeout:id=>scheduled.delete(id)});
+ const storage=new Map(), c=vm.createContext({AbortController,document:doc,window:{addEventListener:(k,f)=>windowEvents[k]=f},fetch,sessionStorage:{setItem:(k,v)=>storage.set(k,v),getItem:k=>storage.get(k)},crypto:{randomUUID:()=>String(writes.length+1)},URL:{createObjectURL:()=>"blob:fixture-"+(++blob),revokeObjectURL(){}},Blob,Uint8Array,atob,console,setTimeout:(f)=>{scheduled.set(++seq,f);return seq;},clearTimeout:id=>scheduled.delete(id)});
  vm.runInContext(source,c);
  const ev=(pointerId=1,x=170,y=112)=>({clientX:x,clientY:y,pointerId,isPrimary:true,button:0,preventDefault(){}});
  return {e,doc,events,windowEvents,scheduled,writes,frameRequests,get frames(){return frames},set fail(v){fail=v},

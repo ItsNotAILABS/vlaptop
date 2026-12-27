@@ -13,7 +13,7 @@ function context(storage=new Map()){
    else throw Error(path);
    return {ok:true,json:async()=>data};
  };
- const c=vm.createContext({document:{getElementById:e,addEventListener(){},hidden:false},setTimeout,clearTimeout,fetch,sessionStorage:{setItem:(k,v)=>storage.set(k,v),getItem:k=>storage.get(k)},crypto:{randomUUID:()=>String(writes.length+1)},URL:{createObjectURL:()=>"",revokeObjectURL(){}},Blob,Uint8Array,atob,console});
+ const c=vm.createContext({AbortController,document:{getElementById:e,addEventListener(){},hidden:false},setTimeout,clearTimeout,fetch,sessionStorage:{setItem:(k,v)=>storage.set(k,v),getItem:k=>storage.get(k)},crypto:{randomUUID:()=>String(writes.length+1)},URL:{createObjectURL:()=>"",revokeObjectURL(){}},Blob,Uint8Array,atob,console});
  vm.runInContext(source,c);return {c,e};
 }
 (async()=>{
