@@ -455,6 +455,10 @@ This does not change the host's durable operation, frame freshness, scope,
 or native opt-in policy. The desktop fixture renders a synthetic tall
 image with real browser pointer events; no physical native device or
 iPhone hardware certification is implied.
+In the owner-local portal, Tap mode also rejects a swipe or an excursion that
+returns to its starting point. A small hand movement is tolerated. A canceled
+tap sends no input and preserves the previous receipt. Explicit Drag, Move and
+Scroll modes and the loopback-only authorization boundary are unchanged.
 
 ### Virtual Fleet quota continuity
 
