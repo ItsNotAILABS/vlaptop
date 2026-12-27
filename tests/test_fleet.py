@@ -47,3 +47,32 @@ def test_concurrent_seats(tmp_path):
         assert len(notes)==5 and all(n["text"]==g["seat"] for n in notes)
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
         list(ex.map(work,grants))
+
+
+def test_admission_refusal_is_exact_pre_dispatch_only(tmp_path):
+    import time
+    f=Fleet(tmp_path,ADMIN)
+    seat=provision(f,"admission")
+    old,new=grant(f,seat),grant(f,seat)
+    path="/v1/vcomp/memory"
+    request={"operation_id":"only-this-attempt", "text":"not-started"}
+    f.dispatch("POST","/v2/admin/revoke",{"grant_id":old["grant_id"]},ADMIN)
+    status,body=f.dispatch("POST",path,request,old["token"])
+    assert status==401 and body["admission"]=={
+        "schema":"vlaptop.operation-admission.v1","operation_id":request["operation_id"],
+        "path":path,"state":"not_started","reason":"credential"}
+    assert "seat" not in body and "principal" not in body
+    for method,target,invalid in (("GET",path,request),("POST",path+"?extra=1",request),
+                ("POST","/v1/vcomp/shell",request),("POST",path,{"operation_id":"bad id"}),
+                ("POST",path,{"text":"without-id"})):
+        status,body=f.dispatch(method,target,invalid,old["token"])
+        assert status==401 and "admission" not in body
+    f.rate[new["grant_id"]]=(int(time.time())//60,120)
+    status,body=f.dispatch("POST",path,request,new["token"])
+    assert status==429 and body["admission"]["reason"]=="quota"
+    f.rate.pop(new["grant_id"],None)
+    assert f.dispatch("GET","/v1/vcomp/operation?id="+request["operation_id"],{},new["token"])[0]==404
+    assert f.dispatch("GET",path,{},new["token"])[1]["notes"]==[]
+    # Ordinary committed responses remain receipt-based, not pre-admission refusal.
+    status,body=f.dispatch("POST",path,request,new["token"])
+    assert status==200 and "admission" not in body and body["operation"]["state"]=="committed"

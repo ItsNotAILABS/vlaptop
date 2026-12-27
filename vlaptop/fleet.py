@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .governed import GovernedKernel, server
+from .governed import DURABLE_MUTATIONS, OPERATION_PATH, OPERATION_ID, FRAME_GUARD_SCHEMA, GovernedKernel, server
 
 MAX_SEATS = 128
 MAX_GRANTS = 32
@@ -20,11 +20,12 @@ MAX_TTL = 7 * 86400
 SAFE = re.compile(r"^[a-zA-Z0-9_.-]{1,64}$")
 ROUTES = {
     ("GET", "/health"), ("GET", "/v1/screen/kernel"),
+    ("GET", OPERATION_PATH),
     ("GET", "/v1/screen/hardware"), ("GET", "/v1/vcomp"),
     ("GET", "/v1/vcomp/memory"), ("POST", "/v1/vcomp/memory"),
     ("POST", "/v1/screen/see"), ("POST", "/v1/vcomp/sense"),
     ("POST", "/v1/screen/touch"), ("POST", "/v1/screen/type"),
-    ("POST", "/v1/screen/click"), ("POST", "/v1/screen/embody"),
+    ("POST", "/v2/seat/control"), ("POST", "/v1/screen/click"), ("POST", "/v1/screen/embody"),
 }
 
 def hash_token(token):
@@ -33,8 +34,23 @@ def hash_token(token):
 def err(status, message):
     return status, {"ok": False, "error": message}
 
+def admission_refusal(status, message, method, target, body, reason):
+    # This is emitted exclusively before dispatch/admission, and only echoes
+    # the caller's own valid durable operation identifier. It is not a receipt
+    # or a claim about any earlier request with the same identifier.
+    status, result = err(status, message)
+    parsed = urlsplit(target)
+    ident = body.get("operation_id") if isinstance(body, dict) else None
+    if (method == "POST" and not parsed.query and parsed.path in DURABLE_MUTATIONS
+            and (method, parsed.path) in ROUTES and isinstance(ident, str)
+            and OPERATION_ID.fullmatch(ident)):
+        result["admission"] = {"schema":"vlaptop.operation-admission.v1",
+                               "operation_id":ident,"path":parsed.path,
+                               "state":"not_started","reason":reason}
+    return status, result
+
 class Fleet:
-    def __init__(self, root, admin):
+    def __init__(self, root, admin, *, chart_workstation=None):
         if len(admin) < 32:
             raise ValueError("admin token must be at least 32 characters")
         self.root = Path(root)
@@ -44,6 +60,7 @@ class Fleet:
         self.lock = threading.RLock()
         self.seats = {}
         self.rate = {}
+        self.chart_workstation = chart_workstation
         with self.db() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS seats(id TEXT PRIMARY KEY, name TEXT NOT NULL);
@@ -54,6 +71,8 @@ class Fleet:
                     action TEXT NOT NULL, subject TEXT NOT NULL, outcome TEXT NOT NULL);
             """)
 
+        if chart_workstation is not None:chart_workstation.attach(self)
+
     def db(self):
         db = sqlite3.connect(self.db_path, timeout=10)
         db.execute("PRAGMA foreign_keys=ON")
@@ -63,8 +82,8 @@ class Fleet:
         db.execute("INSERT INTO audit(time,action,subject,outcome) VALUES(?,?,?,?)",
                    (int(time.time()), action, subject, outcome))
 
-    def issue(self, db, seat, principal, role, ttl):
-        if not isinstance(principal, str) or not SAFE.fullmatch(principal) or role not in ("operator", "observer"):
+    def issue(self, db, seat, principal, role, ttl, *, chart=False):
+        if not isinstance(principal, str) or not SAFE.fullmatch(principal) or role not in (("chart",) if chart and self.chart_workstation is not None else ("operator", "observer")):
             raise ValueError("invalid principal or role")
         if type(ttl) is not int or not 1 <= ttl <= MAX_TTL:
             raise ValueError("invalid ttl")
@@ -78,6 +97,8 @@ class Fleet:
         return {"grant_id":ident,"seat":seat,"principal":principal,"role":role,"token":token,"expires":expires}
 
     def admin_dispatch(self, method, path, body):
+        if method=="POST" and path=="/v2/admin/chart-contract" and self.chart_workstation is not None:
+            return self.chart_workstation.admin(body)
         with self.db() as db:
             if method == "GET" and path == "/v2/admin/seats":
                 return 200, {"ok":True,"seats":[{"seat":r[0],"name":r[1]} for r in db.execute("SELECT id,name FROM seats ORDER BY id")]}
@@ -113,7 +134,7 @@ class Fleet:
     def dispatch(self, method, target, body, token):
         path = urlsplit(target).path
         if not token or len(token)>256:
-            return err(401,"authentication required")
+            return admission_refusal(401,"authentication required",method,target,body,"credential")
         digest = hash_token(token)
         with self.lock:
             if path.startswith("/v2/admin/"):
@@ -121,11 +142,11 @@ class Fleet:
                     return err(403,"admin required")
                 return self.admin_dispatch(method,path,body)
             with self.db() as db:
-                grant = db.execute("SELECT id,seat,principal,role FROM grants WHERE digest=? AND revoked=0 AND expires>?",
+                grant = db.execute("SELECT id,seat,principal,role,expires FROM grants WHERE digest=? AND revoked=0 AND expires>?",
                                    (digest,int(time.time()))).fetchone()
             if grant is None:
-                return err(401,"invalid or expired credential")
-            ident,seat,principal,role = grant
+                return admission_refusal(401,"invalid or expired credential",method,target,body,"credential")
+            ident,seat,principal,role,expires = grant
             minute = int(time.time())//60
             prev,count = self.rate.get(ident,(minute,0))
             count = count+1 if prev==minute else 1
@@ -133,9 +154,14 @@ class Fleet:
             if len(self.rate)>MAX_SEATS*MAX_GRANTS*2:
                 self.rate={k:v for k,v in self.rate.items() if v[0]==minute}
             if count>120:
-                return err(429,"request quota exceeded")
+                return admission_refusal(429,"request quota exceeded",method,target,body,"quota")
+            if role=="chart":
+                if self.chart_workstation is None:return err(403,"chart workstation disabled")
+                if method=="GET" and path=="/v2/session":
+                    return 200,{"ok":True,"seat":seat,"principal":principal,"role":role,"expires":expires,"surface":"market-chart","execution":"disabled","native_desktop":False}
+                return self.chart_workstation.read(method,path,body,grant,digest)
             if method=="GET" and path=="/v2/session":
-                return 200,{"ok":True,"seat":seat,"principal":principal,"role":role}
+                return 200,{"ok":True,"seat":seat,"principal":principal,"role":role,"expires":expires,"surface":"virtual-framebuffer","execution":"disabled","native_desktop":False,**({"frame_guard":FRAME_GUARD_SCHEMA} if role=="operator" else {})}
             if (method,path) not in ROUTES:
                 return err(403,"route unavailable in shared fleet")
             if body.get("submit") or body.get("which") not in (None,"machine","desktop"):
@@ -147,12 +173,17 @@ class Fleet:
             # Client cannot set agent identity to another principal.
             if path=="/v1/screen/embody":
                 body={**body,"agent":principal}
-            status,result=self.seats[seat].dispatch_role(method,target,body,role)
+            status,result=self.seats[seat].dispatch_role(method,target,body,role,
+                scope="fleet:"+principal, frame_scope="fleet-grant:"+ident, mutation_paths=DURABLE_MUTATIONS & {p for m,p in ROUTES if m == "POST"})
             return status,{**result,"seat":seat,"principal":principal}
 
 def main():
     os.umask(0o077)
-    fleet=Fleet(os.environ.get("VLAPTOP_FLEET_DIR","fleet-data"),os.environ["VLAPTOP_ADMIN_TOKEN"])
+    chart=None
+    if os.environ.get("VLAPTOP_CHART_READ_ONLY")=="1":
+        from .chart_extension import ChartWorkstation
+        chart=ChartWorkstation()
+    fleet=Fleet(os.environ.get("VLAPTOP_FLEET_DIR","fleet-data"),os.environ["VLAPTOP_ADMIN_TOKEN"],chart_workstation=chart)
     portal=(Path(__file__).parent/"portal.html").read_text(encoding="utf-8")
     server(fleet,int(os.environ.get("VLAPTOP_PORT","8790")),portal=portal).serve_forever()
 

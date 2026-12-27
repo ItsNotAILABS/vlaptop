@@ -1,0 +1,77 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>vLaptop | Owner-local primary display</title><style>
+:root{color-scheme:dark;background:#0a1016;color:#ebf5f2;font:16px system-ui}*{box-sizing:border-box}main{max-width:1160px;margin:auto;padding:20px}header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #2b4148;gap:20px;margin-bottom:20px}small,label{color:#a5b8b9}h1{font-size:28px;letter-spacing:-.04em}section{background:#111c23;border:1px solid #30424a;border-radius:14px;padding:18px;margin-bottom:14px}input,button,select{background:#10212a;border:1px solid #496167;color:#e7f4f0;font:inherit;padding:11px;border-radius:8px;min-height:44px;max-width:100%}button{cursor:pointer;font-weight:600}button:disabled,select:disabled{opacity:.45;cursor:default}.primary{background:#92efd1;color:#08241c}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row input{flex:1;min-width:100px}.row button{flex:1}#screen{display:block;width:100%;max-height:70vh;object-fit:contain;border:1px solid #40565f;background:#050709;touch-action:none;user-select:none}#screen[hidden]{display:none}.notice{color:#e9c896;font-size:13px}.meta{font-size:13px;overflow-wrap:anywhere}#screen[aria-disabled=false]{cursor:crosshair}#text{min-width:120px}label{display:block;margin:8px 0}@media(max-width:650px){main{padding:10px}header{display:block}section{padding:12px}.row button{font-size:13px}h1{font-size:22px}#screen{max-height:none}}
+</style></head><body><main><header><div><small>VLAPTOP · LOCAL OWNER WORKSPACE</small><h1>Primary desktop</h1></div><span class="notice">Physical desktop · explicit opt-in</span></header>
+<section><label for="token">Local credential</label><div class="row"><input id="token" type="password" autocomplete="off"><button id="connect" class="primary">Connect local host</button><button id="disconnect">Disconnect</button></div><p id="status" role="status">Disconnected</p><p class="notice">This service displays the host primary desktop. Input is limited to the explicitly approved foreground process and focused window. It is loopback-only; keep it local. Do not expose it with a tunnel or public proxy.</p><p id="session" class="meta"></p><p id="operation" class="meta" role="status"></p><button id="recover" disabled>Recover receipt</button></section>
+<section><h2>Desktop display</h2><img id="screen" hidden alt="Owner-local primary desktop image" aria-disabled="true"><p id="frame" class="meta">No frame</p><div class="row"><button id="refresh" disabled>Get current screen</button><label for="mode">Input</label><select id="mode" disabled><option value="tap">Tap / click</option><option value="move">Move pointer</option><option value="drag">Drag</option><option value="scroll">Scroll</option></select><select id="scroll" disabled><option value="3">Up</option><option value="-3">Down</option></select></div><p class="notice">Screen input requires the latest unchanged operator frame and approved foreground/focus. If focus moves to another app, input pauses. Committed receipts confirm adapter return, not application effects.</p><label for="text">Literal text into currently focused native control</label><div class="row"><input id="text" maxlength="256" autocomplete="off" disabled><button id="write" disabled>Send text</button></div></section></main><script>
+"use strict";const e=id=>document.getElementById(id);
+let token="",role="",caps=[],frame=null,blob="",scope="",pending="",last="",busy=false,epoch=0,drag=null,hostSession="",lastSequence=0,sessionInvalid=false,lifecycle=0,frameTicket=0,workTicket=0,suspended=Boolean(document.hidden);
+const visible=()=>!document.hidden&&!suspended;
+const now=()=>performance.now();
+function clearGesture(){const old=drag;drag=null;if(old){const img=e("screen");try{if(img.hasPointerCapture?.(old.pointerId))img.releasePointerCapture(old.pointerId);}catch(_){/* pointer may already be canceled */}}}
+function frameAllowed(){return visible()&&!sessionInvalid&&role==="operator"&&!pending&&frame?.input_available===true&&now()<frame.expires;}
+function inputReady(){return !busy&&frameAllowed();}
+function controls(){
+ if(frame&&now()>=frame.expires){clearFrame("Frame expired · get current screen");return;}
+ e("connect").disabled=busy;e("refresh").disabled=busy||!role||!visible()||sessionInvalid;e("recover").disabled=busy||role!=="operator"||!last||sessionInvalid;
+ const allowed=inputReady();e("mode").disabled=!allowed;e("scroll").disabled=!allowed||e("mode").value!=="scroll";e("text").disabled=!allowed||!caps.includes("write");e("write").disabled=e("text").disabled;e("screen").setAttribute("aria-disabled",String(!allowed));
+}
+async function api(path,body){const r=await fetch(path,{method:body===undefined?"GET":"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});const d=await r.json();if(!r.ok||!d.ok){const err=Error(d.error||"Request refused");err.notStarted=d.not_started===true;err.httpStatus=r.status;throw err;}return d;}
+async function work(fn){if(busy)return;const n=epoch,g=lifecycle,id=++workTicket;busy=true;controls();try{await fn(n,g);}catch(err){if(n===epoch&&g===lifecycle)e("status").textContent=err.message;}finally{if(n===epoch&&id===workTicket){busy=false;controls();}}}
+function clearFrame(message="No current frame"){frameTicket++;frame=null;clearGesture();if(blob)URL.revokeObjectURL(blob);blob="";e("screen").hidden=true;e("screen").removeAttribute("src");e("frame").textContent=message;controls();}
+function suspendView(){suspended=true;lifecycle++;clearFrame("Frame stale · app hidden · input paused");}
+function resumeView(){if(document.hidden){suspendView();return;}suspended=false;lifecycle++;clearFrame("Frame stale after return · Get current screen");}
+function frameCurrent(n,g,t){return n===epoch&&g===lifecycle&&t===frameTicket&&visible()&&!sessionInvalid&&!!role;}
+function retain(id,unresolved){last=id;pending=unresolved?id:"";sessionStorage.setItem(scope,JSON.stringify({id,unresolved}));}
+function readLocal(){try{const raw=sessionStorage.getItem(scope);if(raw===null)return null;const d=JSON.parse(raw);if(!d||typeof d.id!=="string"||!d.id||typeof d.unresolved!=="boolean")throw Error("invalid record");return d;}catch(_){throw Error("Local receipt state unreadable; owner review required");}}
+async function refresh(n,g=lifecycle){
+ if(n!==epoch||g!==lifecycle||!visible()||sessionInvalid||!role)return false;
+ clearFrame("Requesting current desktop screen");const t=frameTicket,requestedAt=now();
+ const d=await api("/v2/local/frame",{});if(!frameCurrent(n,g,t))return false;
+ if(d.session!==hostSession){sessionInvalid=true;clearFrame("Host session changed · reconnect required");throw Error("Host restarted or changed · reconnect and recover outstanding receipts");}
+ if(d.schema!=="vlaptop.local-desktop.frame.v1"||d.surface!=="owner-local-primary"||!d.geometry||!Number.isSafeInteger(d.geometry.w)||!Number.isSafeInteger(d.geometry.h)||d.geometry.w<=0||d.geometry.h<=0||!Number.isSafeInteger(d.sequence)||d.sequence<=lastSequence||typeof d.frame_id!=="string"||!Number.isFinite(d.ttl_seconds)||d.ttl_seconds<=0||d.ttl_seconds>15||typeof d.input_available!=="boolean")throw Error("Invalid desktop frame");
+ const bytes=Uint8Array.from(atob(d.jpeg_b64),c=>c.charCodeAt(0));const sha=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))).map(v=>v.toString(16).padStart(2,"0")).join("");
+ if(!frameCurrent(n,g,t))return false;if(sha!==d.image_sha256)throw Error("Frame integrity mismatch");
+ // The server starts its TTL during capture. Starting the client allowance
+ // before the request is deliberately conservative, including network/decode.
+ const expires=requestedAt+d.ttl_seconds*1000;
+ if(now()>=expires){clearFrame("Frame expired in transport · get current screen");return false;}
+ blob=URL.createObjectURL(new Blob([bytes],{type:"image/jpeg"}));const img=e("screen");img.src=blob;img.hidden=true;
+ try{await img.decode();}catch(_){if(frameCurrent(n,g,t)){clearFrame("Frame decoding failed · get current screen");throw Error("Frame decoding failed");}return false;}
+ if(!frameCurrent(n,g,t))return false;if(now()>=expires){clearFrame("Frame expired during decode · get current screen");return false;}
+ frame={...d,expires};delete frame.jpeg_b64;lastSequence=d.sequence;img.hidden=false;
+ e("frame").textContent=d.geometry.w+" × "+d.geometry.h+" · frame "+d.sequence+" · refresh required within 15s";e("status").textContent="Connected · "+role+(role==="operator"&&!d.input_available?" · approved target not in focus; view only":"");controls();return true;
+}
+function resetConnection(){token=role=scope=pending=last=hostSession="";caps=[];lastSequence=0;sessionInvalid=false;e("text").value="";clearFrame();e("operation").textContent=e("session").textContent="";}
+e("connect").onclick=()=>{if(busy)return;const next=e("token").value;e("token").value="";epoch++;lifecycle++;resetConnection();token=next;return work(async(n,g)=>{
+ try{const d=await api("/v2/local/session");if(n!==epoch)return;if(d.schema!=="vlaptop.local-desktop.v1"||d.surface!=="owner-local-primary"||typeof d.session!=="string"||!["operator","observer"].includes(d.role)||!Array.isArray(d.capabilities))throw Error("Invalid local session");
+ role=d.role;caps=d.capabilities;hostSession=d.session;scope="vlaptop-local-owner-operation";e("session").textContent=d.label+" · "+role+" · no shell endpoint";for(const o of e("mode").options)o.disabled=!caps.includes(o.value);
+ if(role==="operator"){const local=readLocal(),remote=await api("/v2/local/operation?recent=1");if(n!==epoch)return;last=local?.unresolved?local.id:(remote.unresolved_id||local?.id||"");pending=local?.unresolved?local.id:(remote.unresolved_id||"");if(pending)e("operation").textContent="Unresolved input: recover before continuing";}
+ e("status").textContent="Connected · "+role;
+ if(g===lifecycle&&visible())await refresh(n,g);else clearFrame("Frame stale after return · Get current screen");
+ }catch(err){if(n===epoch){resetConnection();}throw err;}
+ });};
+e("disconnect").onclick=()=>{epoch++;lifecycle++;workTicket++;busy=false;e("token").value=e("text").value="";resetConnection();e("status").textContent="Disconnected";controls();};
+e("refresh").onclick=()=>work(refresh);e("mode").onchange=()=>{clearGesture();controls();};e("scroll").onchange=clearGesture;setInterval(controls,1000);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)suspendView();else resumeView();});
+window.addEventListener("pagehide",suspendView);window.addEventListener("pageshow",ev=>{if(ev.persisted)resumeView();});
+function point(ev){const t=e("screen"),r=t.getBoundingClientRect(),ratio=t.naturalWidth/t.naturalHeight;const w=Math.min(t.clientWidth,t.clientHeight*ratio),h=w/ratio;const x=(ev.clientX-r.left-t.clientLeft-(t.clientWidth-w)/2)/w,y=(ev.clientY-r.top-t.clientTop-(t.clientHeight-h)/2)/h;return x>=0&&x<1&&y>=0&&y<1?{nx:x,ny:y}:null;}
+async function input(body,n,g,expected){
+ if(n!==epoch||g!==lifecycle||frame!==expected||!frameAllowed()||!caps.includes(body.action))return;
+ const op=crypto.randomUUID(),frameId=frame.frame_id;retain(op,true);if(body.action==="write")e("text").value="";clearFrame("Input sent · verify receipt");e("operation").textContent="Awaiting input receipt";
+ try{const d=await api("/v2/local/control",{...body,operation_id:op,surface:"owner-local-primary",frame_id:frameId});if(n!==epoch)return;if(d.operation?.id!==op||d.operation.state!=="committed"||!d.receipt?.id||d.receipt.frame_id!==frameId||d.receipt.surface!=="owner-local-primary"||d.receipt.accepted_by_adapter!==true)throw Error("Receipt not verified");retain(op,false);e("operation").textContent="Adapter accepted · receipt "+d.receipt.id;if(g===lifecycle&&visible())await refresh(n,g);}
+ catch(err){if(n===epoch){if(err.notStarted){retain(op,false);e("operation").textContent="Input not sent · refresh screen";}else if(pending===op)e("operation").textContent="Input outcome unverified; recover before retrying";}throw err;}
+}
+e("recover").onclick=()=>work(async(n,g)=>{
+ const id=last;if(role!=="operator"||!id||sessionInvalid)return;
+ try{const d=await api("/v2/local/operation?id="+encodeURIComponent(id));if(n!==epoch)return;if(d.operation?.id!==id||d.operation.state!=="committed"||d.response?.operation?.id!==id||!d.response?.receipt?.id||d.response.receipt.surface!=="owner-local-primary"||d.response.receipt.accepted_by_adapter!==true)throw Error("Physical effect uncertain; owner review required");
+ const recent=await api("/v2/local/operation?recent=1");if(n!==epoch)return;
+ if(recent.unresolved_id){retain(recent.unresolved_id,true);e("operation").textContent="Another input outcome uncertain; owner review required";return;}
+ retain(id,false);e("operation").textContent="Recovered committed adapter receipt "+d.response.receipt.id;if(g===lifecycle&&visible())await refresh(n,g);
+ }catch(err){if(n!==epoch)return;/* Missing receipt remains uncertain; no replay. */throw err;}
+});
+e("screen").onpointerdown=ev=>{clearGesture();if(!inputReady()||ev.isPrimary===false||ev.isTrusted===false||(typeof ev.button==="number"&&ev.button!==0))return;const p=point(ev);if(!p)return;drag={point:p,pointerId:ev.pointerId,epoch,lifecycle,frame,mode:e("mode").value,lines:Number(e("scroll").value)};try{e("screen").setPointerCapture?.(ev.pointerId);}catch(_){clearGesture();return;}ev.preventDefault();};
+e("screen").onpointercancel=clearGesture;
+e("screen").onlostpointercapture=clearGesture;
+e("screen").onpointerup=ev=>{const start=drag;clearGesture();if(!start||!inputReady()||ev.isTrusted===false||start.pointerId!==ev.pointerId||start.epoch!==epoch||start.lifecycle!==lifecycle||start.frame!==frame||start.mode!==e("mode").value||start.lines!==Number(e("scroll").value))return;const p=point(ev);if(!p)return;const action=start.mode;let body={action,...p};if(action==="drag")body={action,...start.point,end_nx:p.nx,end_ny:p.ny};if(action==="scroll")body.lines=start.lines;return work((n,g)=>input(body,n,g,start.frame));};
+e("write").onclick=ev=>{if(ev?.isTrusted===false||!inputReady())return;const text=e("text").value,expected=frame;return work(async(n,g)=>{if(!/^[ -~]{1,256}$/.test(text))throw Error("Printable ASCII only");await input({action:"write",text},n,g,expected);});};controls();
+</script></body></html>
