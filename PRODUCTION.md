@@ -388,3 +388,18 @@ text drafts, and committed refusals preserve them. Explicit Disconnect
 still clears displayed drafts and in-memory associations. Recovery remains
 read-only and never resends the operation. Keyboard send continues to use
 `submit:false` and does not act on IME composition Enter.
+
+### Authenticated draft handoff
+
+Direct Connect clears displayed note and keyboard inputs before any
+credential request. At most one previous operator's drafts are temporarily
+held in tab memory, never persisted. A verified reconnect to the exact
+same seat and principal as an operator can restore them after session and
+receipt discovery, including a pending association only if its operation
+ID and submitted revision still match. A different seat, principal, or
+role discards the handoff; failed authentication keeps it hidden for a
+possible same-operator reconnect. Explicit Disconnect destroys both the
+display drafts and handoff, and an out-of-date authentication response
+cannot restore them. Input fields are disabled while connecting and for
+non-operators. No operation is resent, and the original frame freshness
+and committed-receipt gates remain in force.

@@ -16,18 +16,41 @@ function clearGuard(){if(guardTimer!==null)clearTimeout(guardTimer);guardTimer=n
 function expireGuard(){clearGuard();frameTicket++;frameReady=false;clearGesture();e("frame-status").textContent="Frame input expired · Refresh to resume";controls();}
 function setGuard(guard,deadline){clearGuard();frameGuard={id:guard.id,deadline};guardTimer=setTimeout(expireGuard,Math.max(0,deadline-performance.now()));}
 function clearGesture(){const previous=gesture;gesture=null;tapIntent=null;if(previous?.mode==="select"){const screen=e("screen");try{if(screen.hasPointerCapture?.(previous.pointerId))screen.releasePointerCapture(previous.pointerId);}catch(_){/* native pointer may already be canceled */}}}
-function controls(){for(const id of [...Object.keys(actions),"pointer-mode"])e(id).disabled=!workspace||!inputReady();for(const id of ["refresh","recall"])e(id).disabled=busy||!role||!visible();e("type").disabled=!inputReady();e("save").disabled=busy||role!=="operator"||pending;for(const id of ["text","note"])e(id).disabled=pending;e("recover").disabled=busy||role!=="operator"||!lastOp;e("connect").disabled=busy;e("live").disabled=!role;e("expand").disabled=!frameReady||!visible();e("screen").setAttribute("aria-disabled",String(!inputReady()));if(role==="chart"){e("recall").disabled=true;for(const id of ["chart-market","chart-interval","chart-catalog-refresh","chart-search"])e(id).disabled=busy||!visible();e("chart-market").disabled ||=chartCatalog?.status!=="fresh";}}
+function controls(){for(const id of [...Object.keys(actions),"pointer-mode"])e(id).disabled=!workspace||!inputReady();for(const id of ["refresh","recall"])e(id).disabled=busy||!role||!visible();e("type").disabled=!inputReady();e("save").disabled=busy||role!=="operator"||pending;for(const id of ["text","note"])e(id).disabled=pending||connecting||role!=="operator";e("recover").disabled=busy||role!=="operator"||!lastOp;e("connect").disabled=busy;e("live").disabled=!role;e("expand").disabled=!frameReady||!visible();e("screen").setAttribute("aria-disabled",String(!inputReady()));if(role==="chart"){e("recall").disabled=true;for(const id of ["chart-market","chart-interval","chart-catalog-refresh","chart-search"])e(id).disabled=busy||!visible();e("chart-market").disabled ||=chartCatalog?.status!=="fresh";}}
 function invalidateFrame(label){lifecycle++;frameTicket++;frameReady=false;clearGuard();clearGesture();if(role==="chart")e("screen").hidden=true;if(role)e("frame-status").textContent=label;controls();}
 function frameCurrent(n,g,t){return n===epoch&&g===lifecycle&&t===frameTicket&&visible()&&!!role;}
 async function api(path,body){const res=await fetch(path,{method:body===undefined?"GET":"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});const data=await res.json();if((!res.ok||data.ok===false)&&!(data.operation?.state==="committed"&&data.receipt?.id))throw Object.assign(Error(data.error||"Request refused"),{httpStatus:res.status,code:data.code,retryAfter:data.retry_after_seconds});return data;}
 // Draft correlation is intentionally tab-memory only. A receipt by itself
 // cannot identify which revision of an input is still displayed after reload.
-const draftRevision={note:0,text:0};let pendingDraft=null;
+const draftRevision={note:0,text:0};let pendingDraft=null,draftHandoff=null,connecting=false;
 for(const field of Object.keys(draftRevision)){
  const changed=()=>{draftRevision[field]++;};
  e(field).oninput=changed;e(field).oncompositionstart=changed;
 }
 function draftSnapshot(field){return {field,revision:draftRevision[field],value:e(field).value};}
+// Keep at most one prior operator's drafts in tab memory while authenticating.
+// Neither failed authentication nor a different seat/principal/role may expose
+// them; reconnecting the same verified operator may safely restore them.
+function clearDraftFields(){
+ for(const field of Object.keys(draftRevision)){e(field).value="";draftRevision[field]++;}
+ pendingDraft=null;
+}
+function stashDrafts(){
+ if(role==="operator"&&scope){
+  draftHandoff={scope,fields:{note:draftSnapshot("note"),text:draftSnapshot("text")},operation:pendingDraft};
+ }
+ clearDraftFields();
+}
+function restoreDraftHandoff(){
+ const held=draftHandoff;draftHandoff=null;
+ if(!held||role!=="operator"||scope!==held.scope)return;
+ for(const field of Object.keys(draftRevision)){e(field).value=held.fields[field].value;draftRevision[field]++;}
+ const draft=held.operation;
+ if(draft&&pending&&lastOp===draft.id&&draft.scope===scope&&held.fields[draft.field].revision===draft.revision&&held.fields[draft.field].value===draft.value){
+  pendingDraft={...draft,epoch,revision:draftRevision[draft.field]};
+ }
+}
+
 function settleDraft(id,success){
  const draft=pendingDraft;
  if(!draft||draft.id!==id||draft.epoch!==epoch||draft.scope!==scope)return;
@@ -116,9 +139,9 @@ if(!frameCurrent(n,g,t))return false;if(guardedInput&&performance.now()>=deadlin
 }catch(err){if(frameCurrent(n,g,t)){if(role==="chart"){e("screen").hidden=true;}else e("frame-status").textContent="Frame unavailable · touch paused";throw err;}return false;}finally{if(n===epoch)controls();}}
 
 async function work(fn){if(busy)return;const n=epoch,g=lifecycle,id=++workTicket;busy=true;controls();try{await fn(n,g);}catch(err){if(n===epoch&&g===lifecycle){if(role==="chart")chartError(err);e("status").textContent=err.message;}}finally{if(id===workTicket&&n===epoch){busy=false;controls();startResume();}}}
-e("connect").onclick=()=>{if(busy)return;epoch++;invalidateFrame("Connecting · input paused");return work(async (n,g)=>{token=e("token").value.trim();e("token").value="";role="";scope="";lastOp="";pending=false;pendingDraft=null;guardedInput=false;guardSeat="";e("operation").textContent="";stopLive();resetFrame();chartReset();e("notes").textContent="";try{const s=await api("/v2/session");if(n!==epoch)return;role=s.role;scope="vlaptop-operation:"+s.seat+":"+s.principal;guardedInput=role==="operator"&&s.frame_guard==="vlaptop.frame-guard.v1";guardSeat=s.seat;if(role==="operator")await discover(n);else if(role==="chart")await chartConnect(s,n,g);if(n!==epoch)return;sessionLabel=s.principal+" · "+role;e("status").textContent=sessionLabel;e("session-info").textContent="Seat "+s.seat+" · "+(s.expires?"expires "+new Date(s.expires*1000).toLocaleString():"authenticated")+" · "+(s.execution==="disabled"?"shell disabled":"shared fleet");await frame(n,g);
-if(s.surface==="virtual-framebuffer"&&!guardedInput){const info=await api("/v1/vcomp/sense",{});if(n!==epoch)return;updateWorkspace(info.workspace);}}catch(err){if(n===epoch){token="";role="";frameReady=false;clearGesture();chartReset();}throw err;}});};
-e("disconnect").onclick=()=>{epoch++;workTicket++;busy=false;invalidateFrame("Disconnected");token="";role="";scope="";lastOp="";pending=false;pendingDraft=null;guardedInput=false;guardSeat="";e("operation").textContent="";e("token").value="";e("text").value="";e("note").value="";e("notes").textContent="";stopLive();resetFrame();chartReset();e("session-info").textContent="No authenticated session";sessionLabel="";e("status").textContent="Disconnected";controls();};
+e("connect").onclick=()=>{if(busy)return;stashDrafts();connecting=true;epoch++;invalidateFrame("Connecting · input paused");return work(async (n,g)=>{token=e("token").value.trim();e("token").value="";role="";scope="";lastOp="";pending=false;pendingDraft=null;guardedInput=false;guardSeat="";e("operation").textContent="";stopLive();resetFrame();chartReset();e("notes").textContent="";sessionLabel="";e("session-info").textContent="No authenticated session";e("status").textContent="Connecting · verifying session";try{const s=await api("/v2/session");if(n!==epoch)return;role=s.role;scope="vlaptop-operation:"+s.seat+":"+s.principal;if(draftHandoff&&(role!=="operator"||scope!==draftHandoff.scope))draftHandoff=null;guardedInput=role==="operator"&&s.frame_guard==="vlaptop.frame-guard.v1";guardSeat=s.seat;if(role==="operator")await discover(n);else if(role==="chart")await chartConnect(s,n,g);if(n!==epoch)return;sessionLabel=s.principal+" · "+role;e("status").textContent=sessionLabel;e("session-info").textContent="Seat "+s.seat+" · "+(s.expires?"expires "+new Date(s.expires*1000).toLocaleString():"authenticated")+" · "+(s.execution==="disabled"?"shell disabled":"shared fleet");await frame(n,g);
+if(s.surface==="virtual-framebuffer"&&!guardedInput){const info=await api("/v1/vcomp/sense",{});if(n!==epoch)return;updateWorkspace(info.workspace);}if(n===epoch)restoreDraftHandoff();}catch(err){if(n===epoch){token="";role="";scope="";clearDraftFields();resetFrame();chartReset();e("session-info").textContent="No authenticated session";}throw err;}finally{if(n===epoch)connecting=false;}});};
+e("disconnect").onclick=()=>{epoch++;workTicket++;busy=false;connecting=false;draftHandoff=null;invalidateFrame("Disconnected");token="";role="";scope="";lastOp="";pending=false;pendingDraft=null;guardedInput=false;guardSeat="";e("operation").textContent="";e("token").value="";clearDraftFields();e("notes").textContent="";stopLive();resetFrame();chartReset();e("session-info").textContent="No authenticated session";sessionLabel="";e("status").textContent="Disconnected";controls();};
 e("refresh").onclick=()=>work(async (n,g)=>{const ready=await frame(n,g);if(ready&&n===epoch&&g===lifecycle&&workspace&&!guardedInput){const info=await api("/v1/vcomp/sense",{});if(n===epoch&&g===lifecycle){updateWorkspace(info.workspace);e("status").textContent=sessionLabel;}}});
 e("live").onclick=()=>{if(!role)return;if(live){stopLive();return;}if(role==="chart"&&(chartPaused||chartAuthBlocked))return;live=true;e("live").textContent="Live view: on";e("live").setAttribute("aria-pressed","true");if(!frameReady&&visible()){resumeRefresh=true;startResume();}else scheduleLive();};
 document.addEventListener("visibilitychange",()=>{if(document.hidden)suspendView();else resumeView();});
