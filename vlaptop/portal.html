@@ -44,14 +44,18 @@ async function api(path,body){
  try{
   const res=await fetch(path,{method:body===undefined?"GET":"POST",headers:{Authorization:"Bearer "+requestToken,"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store",...(req?{signal:req.controller.signal}:{})});
   if(virtual&&res.status===401){
-   if(requestEpoch===epoch&&requestToken===token&&!connecting&&(role==="operator"||role==="observer"))blockVirtualAuth();
-   throw Object.assign(Error("invalid or expired credential · reconnect required"),{httpStatus:401});
+   // A mutation's response can establish pre-admission refusal; its caller
+   // must reconcile that exact in-flight attempt before fencing the session.
+   let admission;
+   if(mutation){try{admission=(await res.json())?.admission;}catch(_){/* no proof */}}
+   else if(requestEpoch===epoch&&requestToken===token&&!connecting&&(role==="operator"||role==="observer"))blockVirtualAuth();
+   throw Object.assign(Error("invalid or expired credential · reconnect required"),{httpStatus:401,admission});
   }
   const data=await res.json();
-  if((!res.ok||data.ok===false)&&!(data.operation?.state==="committed"&&data.receipt?.id))throw Object.assign(Error(data.error||"Request refused"),{httpStatus:res.status,code:data.code,retryAfter:data.retry_after_seconds});
+  if((!res.ok||data.ok===false)&&!(data.operation?.state==="committed"&&data.receipt?.id))throw Object.assign(Error(data.error||"Request refused"),{httpStatus:res.status,code:data.code,retryAfter:data.retry_after_seconds,admission:virtual&&mutation?data.admission:undefined});
   return data;
  }catch(err){
-  if(req?.timedOut)throw Error(mutation?"Action response timed out · recover its receipt before retrying":"Read timed out · refresh or reconnect");
+  if(req?.timedOut&&err.httpStatus!==401)throw Error(mutation?"Action response timed out · recover its receipt before retrying":"Read timed out · refresh or reconnect");
   throw err;
  }finally{if(req){clearTimeout(req.timer);virtualRequests.delete(req);}}
 }
@@ -101,14 +105,34 @@ async function discover(n){const local=restoreOperation(), data=await api("/v1/v
 if(!Array.isArray(data.recent))throw Error("Receipt discovery unavailable");
 const id=local.pending?local.id:(data.unresolved_id||local.id||data.recent[0]?.id||"");
 if(id){retain(id,Boolean(local.pending||data.unresolved_id));e("operation").textContent=pending?"Action "+id+" · verify receipt before retrying":"Last action "+id+" · recover its receipt";}}
+function admissionNotStarted(err,id,path){
+ const proof=err.admission;
+ const reason=err.httpStatus===401?"credential":err.httpStatus===429?"quota":null;
+ return !!reason&&proof?.schema==="vlaptop.operation-admission.v1"&&proof.operation_id===id&&proof.path===path&&proof.state==="not_started"&&proof.reason===reason;
+}
+function restorePriorReceipt(prior){
+ pendingDraft=null;
+ if(prior){retain(prior,false);}else{sessionStorage.removeItem(scope);lastOp="";pending=false;}
+}
 async function mutate(path,body,n,draft=null){if(pending)throw Error("Recover the unresolved action before another mutation");
+ const prior=lastOp;
 if(guardedInput&&["/v1/screen/touch","/v1/screen/type","/v2/seat/control"].includes(path)){
  if(!frameReady||!frameGuard||performance.now()>=frameGuard.deadline||!visible()){expireGuard();throw Error("Refresh the virtual screen before input");}
  body={...body,frame_guard:frameGuard.id};clearGuard();frameReady=false;frameTicket++;clearGesture();
 }
 const id=crypto.randomUUID();retain(id,true);pendingDraft=draft?{...draft,id,epoch:n,scope}:null;controls();e("operation").textContent="Action "+id+" · awaiting receipt";
 try{const d=await api(path,{...body,operation_id:id});if(n!==epoch)return;if(!d.operation||d.operation.id!==id||d.operation.state!=="committed"||!d.receipt?.id)throw Error("Missing operation acknowledgement");retain(id,false);settleDraft(id,d.ok!==false);e("operation").textContent="Action "+id+" · "+(d.ok===false?"committed refusal":"committed")+" · receipt "+d.receipt.id;if(d.code==="frame_guard_stale"){e("frame-status").textContent="Screen changed · input not applied · Refresh before another action";e("status").textContent=d.error;}return d;}
-catch(err){if(n===epoch)e("operation").textContent="Action "+id+" · verify receipt before retrying";throw err;}}
+catch(err){
+ if(n===epoch){
+  let refused=admissionNotStarted(err,id,path);
+  if(refused){try{restorePriorReceipt(prior);}catch(_){refused=false;}}
+  if(refused){
+   e("operation").textContent=(prior?"Last action "+prior+" · recover its receipt · ":"")+"Action "+id+" not started · draft retained";
+  }else e("operation").textContent="Action "+id+" · verify receipt before retrying";
+  if(err.httpStatus===401){blockVirtualAuth();if(refused)e("operation").textContent="Action "+id+" not started · reconnect to resume draft";}
+ }
+ throw err;
+}}
 e("recover").onclick=()=>work(async (n,g)=>{const id=lastOp,data=await api("/v1/vcomp/operation?id="+encodeURIComponent(id));if(n!==epoch)return;const o=data.operation,r=data.response;if(!o||o.id!==id)throw Error("Receipt identity mismatch");
 if(o.state==="committed"&&r?.receipt?.id){const wasPending=pending;const recent=await api("/v1/vcomp/operation?recent=1");if(n!==epoch)return;if(!Array.isArray(recent.recent))throw Error("Receipt discovery unavailable");if(wasPending)settleDraft(id,r.ok===true);if(recent.unresolved_id){retain(recent.unresolved_id,true);e("operation").textContent="Action "+lastOp+" · outcome uncertain; do not repeat";}else{retain(id,false);e("operation").textContent="Action "+id+" · "+(r.ok?"committed":"committed refusal")+" · receipt "+r.receipt.id;if(workspace){if(guardedInput){await frame(n,g);}else{const info=await api("/v1/vcomp/sense",{});if(n===epoch){updateWorkspace(info.workspace);e("status").textContent=sessionLabel;await frame(n,g);}}}}return;}
 retain(id,true);e("operation").textContent="Action "+id+" · outcome uncertain; do not repeat";});

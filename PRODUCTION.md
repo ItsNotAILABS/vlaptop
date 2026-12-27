@@ -423,3 +423,20 @@ same-operator reconnect. Old-session failures cannot invalidate a newer
 session. This is an observed-authorization fence, not a remote instantaneous
 revocation signal when no requests run. Chart-specific scheduling and
 the separate native desktop are unchanged.
+
+### Explicit pre-admission refusal
+
+The Fleet's 401 credential and 429 quota gates run before mutation
+dispatch. For a valid durable POST they can echo a typed
+`vlaptop.operation-admission.v1` proof containing only the caller's own
+operation ID, route, `not_started` state and reason. This describes that
+particular request, not a receipt or a claim about any earlier request.
+The original portal uses it only for its own one-shot, current in-flight
+ID, exact route and matching status/reason. It restores the prior
+receipt pointer and retains the draft instead of locking on a
+never-admitted operation. Credential refusal still fences the view;
+the operator must reconnect and explicitly choose a new operation.
+No automatic retry occurs. Missing, malformed or lost proof and a
+generic 404 remain uncertain and fail closed; absence alone cannot
+disprove a delayed mutation. No account data is emitted in an
+unauthenticated refusal.

@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .governed import DURABLE_MUTATIONS, OPERATION_PATH, FRAME_GUARD_SCHEMA, GovernedKernel, server
+from .governed import DURABLE_MUTATIONS, OPERATION_PATH, OPERATION_ID, FRAME_GUARD_SCHEMA, GovernedKernel, server
 
 MAX_SEATS = 128
 MAX_GRANTS = 32
@@ -33,6 +33,21 @@ def hash_token(token):
 
 def err(status, message):
     return status, {"ok": False, "error": message}
+
+def admission_refusal(status, message, method, target, body, reason):
+    # This is emitted exclusively before dispatch/admission, and only echoes
+    # the caller's own valid durable operation identifier. It is not a receipt
+    # or a claim about any earlier request with the same identifier.
+    status, result = err(status, message)
+    parsed = urlsplit(target)
+    ident = body.get("operation_id") if isinstance(body, dict) else None
+    if (method == "POST" and not parsed.query and parsed.path in DURABLE_MUTATIONS
+            and (method, parsed.path) in ROUTES and isinstance(ident, str)
+            and OPERATION_ID.fullmatch(ident)):
+        result["admission"] = {"schema":"vlaptop.operation-admission.v1",
+                               "operation_id":ident,"path":parsed.path,
+                               "state":"not_started","reason":reason}
+    return status, result
 
 class Fleet:
     def __init__(self, root, admin, *, chart_workstation=None):
@@ -119,7 +134,7 @@ class Fleet:
     def dispatch(self, method, target, body, token):
         path = urlsplit(target).path
         if not token or len(token)>256:
-            return err(401,"authentication required")
+            return admission_refusal(401,"authentication required",method,target,body,"credential")
         digest = hash_token(token)
         with self.lock:
             if path.startswith("/v2/admin/"):
@@ -130,7 +145,7 @@ class Fleet:
                 grant = db.execute("SELECT id,seat,principal,role,expires FROM grants WHERE digest=? AND revoked=0 AND expires>?",
                                    (digest,int(time.time()))).fetchone()
             if grant is None:
-                return err(401,"invalid or expired credential")
+                return admission_refusal(401,"invalid or expired credential",method,target,body,"credential")
             ident,seat,principal,role,expires = grant
             minute = int(time.time())//60
             prev,count = self.rate.get(ident,(minute,0))
@@ -139,7 +154,7 @@ class Fleet:
             if len(self.rate)>MAX_SEATS*MAX_GRANTS*2:
                 self.rate={k:v for k,v in self.rate.items() if v[0]==minute}
             if count>120:
-                return err(429,"request quota exceeded")
+                return admission_refusal(429,"request quota exceeded",method,target,body,"quota")
             if role=="chart":
                 if self.chart_workstation is None:return err(403,"chart workstation disabled")
                 if method=="GET" and path=="/v2/session":
