@@ -141,6 +141,34 @@ def exercise(pw, kind, width):
             fire((2, 1))
             assert len(writes) == 2, (kind, width, "small jitter tap", len(writes))
             verify_receipt()
+            if kind == "virtual" and cdp:
+                # A short pointerup with tiny movement may have no browser click.
+                # Long press, multi-touch, cancellation and synthetic click must
+                # not acquire a new operation or replace the existing receipt.
+                prior=page.locator("#operation").inner_text()
+                page.locator("#screen").scroll_into_view_if_needed()
+                x,y=image_point(page,kind)
+                points=lambda *pairs:[{"x":x+dx,"y":y+dy,"id":i+1} for i,(dx,dy) in enumerate(pairs)]
+                cdp.send("Input.dispatchTouchEvent",{"type":"touchStart","touchPoints":points((0,0))})
+                page.wait_for_timeout(550)
+                cdp.send("Input.dispatchTouchEvent",{"type":"touchEnd","touchPoints":[]})
+                page.wait_for_timeout(325);ready()
+                assert len(writes)==2 and page.locator("#operation").inner_text()==prior, "long press executed"
+                cdp.send("Input.dispatchTouchEvent",{"type":"touchStart","touchPoints":points((0,0))})
+                cdp.send("Input.dispatchTouchEvent",{"type":"touchStart","touchPoints":points((0,0),(12,8))})
+                cdp.send("Input.dispatchTouchEvent",{"type":"touchEnd","touchPoints":[]})
+                page.wait_for_timeout(325);ready()
+                assert len(writes)==2 and page.locator("#operation").inner_text()==prior, "multitouch executed"
+                cdp.send("Input.dispatchTouchEvent",{"type":"touchStart","touchPoints":points((0,0))})
+                cdp.send("Input.dispatchTouchEvent",{"type":"touchCancel","touchPoints":[]})
+                page.wait_for_timeout(325);ready()
+                assert len(writes)==2 and page.locator("#operation").inner_text()==prior, "canceled touch executed"
+                page.locator("#screen").evaluate("el=>el.click()")
+                page.wait_for_timeout(325);ready()
+                assert len(writes)==2 and page.locator("#operation").inner_text()==prior, "synthetic click executed"
+                fire()
+                assert len(writes)==3, "fresh deliberate tap failed after cancellation"
+                verify_receipt()
             if kind == "native":
                 assert [x[0] for x in adapter.actions] == ["tap", "tap"]
                 page.locator(mode).select_option("drag")
