@@ -38,7 +38,7 @@ class Fixture:
     def write(self,text):self.actions.append(("write",text));self.board.write(text)
 
 with sync_playwright() as p:
- for width in (1440,390):
+ for width in (1440,1280,390):
   with TemporaryDirectory() as tmp:
    d=Fixture();operator="operator-"+"x"*40;observer="observer-"+"y"*40
    host=LocalDesktop(d,Path(tmp)/"journal.sqlite",operator,observer,label="ISOLATED ADAPTER FIXTURE · NO NATIVE DEVICE")
@@ -46,7 +46,8 @@ with sync_playwright() as p:
    Thread(target=http.serve_forever,daemon=True).start()
    b=p.chromium.launch(executable_path=os.environ.get("VLAPTOP_CHROMIUM"),args=["--no-sandbox","--disable-gpu","--single-process","--no-zygote"])
    pg=b.new_page(viewport={"width":width,"height":900},is_mobile=width<500,has_touch=width<500)
-   errors=[];pg.on("pageerror",lambda e:errors.append(str(e)))
+   errors=[];control_requests=[];pg.on("pageerror",lambda e:errors.append(str(e)))
+   pg.on("request",lambda r:control_requests.append(r.url) if r.method=="POST" and r.url.endswith("/v2/local/control") else None)
    pg.goto("http://127.0.0.1:"+str(http.server_port));pg.locator("#token").fill(operator);pg.locator("#connect").click()
    expect(pg.locator("#mode")).to_be_enabled(timeout=20000)
    pg.locator("#text").fill("LOCAL FIXTURE");pg.locator("#write").click();expect(pg.locator("#mode")).to_be_enabled()
@@ -55,6 +56,34 @@ with sync_playwright() as p:
    expect(pg.locator("#mode")).to_be_enabled();assert d.actions[-1][0]=="move"
    pg.locator("#mode").select_option("scroll");pg.locator("#screen").click(position={"x":int(box["width"]*.7),"y":int(box["height"]*.6)})
    expect(pg.locator("#mode")).to_be_enabled();assert d.actions[-1][0]=="scroll"
+   if width>=500:
+    # Desktop mouse Click/Tap path remains an explicit ordinary click.
+    pg.locator("#mode").select_option("tap");count=len(d.actions)
+    pg.locator("#screen").click(position={"x":int(box["width"]*.7),"y":int(box["height"]*.5)})
+    expect(pg.locator("#mode")).to_be_enabled()
+    assert len(d.actions)==count+1 and d.actions[-1][0]=="tap"
+   if width<500:
+    # A second finger outside the captured image must cancel a held native tap.
+    pg.locator("#mode").select_option("tap");pg.locator("#screen").scroll_into_view_if_needed()
+    box=pg.locator("#screen").bounding_box();x=int(box["x"]+box["width"]*.7);y=int(box["y"]+box["height"]*.55)
+    x2=x;y2=max(1,int(box["y"])-10)
+    assert y2<box["y"] and y<900
+    cdp=pg.context.new_cdp_session(pg);count=len(d.actions);posted=len(control_requests)
+    cdp.send("Input.dispatchTouchEvent",{"type":"touchStart","touchPoints":[{"x":x,"y":y,"id":1}]})
+    cdp.send("Input.dispatchTouchEvent",{"type":"touchStart","touchPoints":[{"x":x,"y":y,"id":1},{"x":x2,"y":y2,"id":2}]})
+    cdp.send("Input.dispatchTouchEvent",{"type":"touchEnd","touchPoints":[]})
+    pg.wait_for_timeout(350)
+    assert len(d.actions)==count and len(control_requests)==posted,"second finger outside screen allowed unintended native tap"
+    # Same-frame long contact is not a tap. The virtual portal already uses a 400ms touch limit.
+    pg.locator("#refresh").click();expect(pg.locator("#mode")).to_be_enabled()
+    cdp.send("Input.dispatchTouchEvent",{"type":"touchStart","touchPoints":[{"x":x,"y":y,"id":1}]})
+    pg.wait_for_timeout(700)
+    cdp.send("Input.dispatchTouchEvent",{"type":"touchEnd","touchPoints":[]})
+    pg.wait_for_timeout(350)
+    assert len(d.actions)==count and len(control_requests)==posted,"long touch delivered unintended native tap"
+    expect(pg.locator("#status")).to_contain_text("Touch held")
+    pg.touchscreen.tap(x,y);expect(pg.locator("#mode")).to_be_enabled()
+    assert len(d.actions)==count+1 and len(control_requests)==posted+1 and d.actions[-1][0]=="tap"
    # Focus-only change leaves pixel image unchanged; no action is delivered.
    d.focus=(101,999,201,301,401);n=len(d.actions)
    pg.locator("#text").fill("DO NOT TYPE");pg.locator("#write").click()
@@ -76,5 +105,5 @@ with sync_playwright() as p:
    pg.locator("#disconnect").click();pg.locator("#token").fill(observer);pg.locator("#connect").click()
    expect(pg.locator("#screen")).to_be_visible();expect(pg.locator("#mode")).to_be_disabled();expect(pg.locator("#write")).to_be_disabled()
    assert not errors,errors
-   print(width,"native-adapter FIXTURE: local HTTP, literal text, pointer, scroll, lost reply recovery, observer read-only, no overflow",flush=True)
+   print(width,"native-adapter FIXTURE: local HTTP, literal text, pointer, scroll, long/multi-touch tap guard (mobile), lost reply recovery, observer read-only, no overflow",flush=True)
    b.close();http.shutdown();http.server_close()
