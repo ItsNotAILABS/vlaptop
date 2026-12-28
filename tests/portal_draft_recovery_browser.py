@@ -99,9 +99,26 @@ with sync_playwright() as p:
                 n=len(writes)
                 page.locator("#text").evaluate("el=>el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true}))")
                 assert len(writes)==n
+                # One physical Enter may generate repeated keydowns after the
+                # first receipt; never send an empty or different draft again.
+                ready();page.locator("#text").fill("literal-once")
+                page.locator("#text").focus();page.keyboard.down("Enter");ready()
+                assert len(writes)==n+1 and writes[-1][1]["text"]=="literal-once"
+                expect("new-after-reload","")
+                page.locator("#text").fill("next-draft");page.locator("#text").focus()
+                page.keyboard.down("Enter");page.wait_for_timeout(350)
+                assert len(writes)==n+1, "held Enter submitted a second draft"
+                expect("new-after-reload","next-draft")
+                page.keyboard.up("Enter");page.keyboard.press("Enter");ready()
+                assert len(writes)==n+2 and writes[-1][1]["text"]=="next-draft"
+                expect("new-after-reload","")
+                page.locator("#type").click();page.wait_for_timeout(350)
+                assert len(writes)==n+2, "empty draft submitted"
+                page.locator("#text").fill(" ");page.locator("#type").click();ready()
+                assert len(writes)==n+3 and writes[-1][1]["text"]==" " and writes[-1][1]["submit"] is False
                 page.locator("#disconnect").click();expect("","")
                 assert not errors,errors
                 assert page.evaluate("()=>document.documentElement.scrollWidth<=innerWidth")
-                print(f"{width}: six committed lost replies; exact draft revision, unrelated text, touch, reload/unknown, IME, disconnect; no resend")
+                print(f"{width}: six committed lost replies; exact draft revision, unrelated text, touch, reload/unknown, IME, held Enter, empty draft, literal whitespace, disconnect; no resend")
             finally:
                 browser.close();http.shutdown();http.server_close()
