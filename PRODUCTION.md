@@ -476,3 +476,6 @@ available; stale responses from earlier sessions cannot pause a new
 session. No chart scheduler/native-portal authority or server quota
 limit is changed. A local cooldown is not a distributed admission
 system; the Fleet server remains authoritative across viewers.
+
+### Virtual keyboard duplicate-send guard
+Held Enter repeats are ignored, including after a receipt re-enables input. Empty keyboard drafts do not issue a mutation; literal whitespace remains valid text. IME composition stays local. This retains the existing frame, quota, receipt and operator scope gates, and does not change native desktop or chart authority.
