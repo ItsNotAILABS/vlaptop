@@ -9,7 +9,7 @@ main{max-width:1280px}header{display:flex;gap:18px;align-items:center;justify-co
 "use strict";const e=id=>document.getElementById(id);let token="",role="",busy=false,epoch=0,url="",scope="",lastOp="",pending=false,live=false,timer=null,frameReady=false,frameWidth=0,frameHeight=0,workspace=false,gesture=null,tapIntent=null,sessionLabel="",lifecycle=0,frameTicket=0,workTicket=0,resumeRefresh=false,suspended=Boolean(document.hidden),chartContract=null,chartCatalog=null,chartSequence=0,chartAsset="",chartIdentity=null,chartNeedsCatalog=false,chartPaused=false,chartAuthBlocked=false,chartBackoffUntil=0,guardedInput=false,guardSeat="",frameGuard=null,guardTimer=null;
 const actions={"focus-editor":{action:"focus",target:"Field"},"focus-console":{action:"focus",target:"Console"},"scroll-up":{action:"scroll",lines:5},"scroll-down":{action:"scroll",lines:-5},"key-home":{action:"key",key:"Home"},"key-left":{action:"key",key:"ArrowLeft"},"key-right":{action:"key",key:"ArrowRight"},"key-end":{action:"key",key:"End"},"key-back":{action:"key",key:"Backspace"},"key-delete":{action:"key",key:"Delete"},"key-all":{action:"key",key:"SelectAll"},"key-tab":{action:"key",key:"Tab"},"key-escape":{action:"key",key:"Escape"}};
 function visible(){return !document.hidden&&!suspended;}
-const GESTURE_WINDOW_MS=10000,TAP_WINDOW_MS=1000;
+const GESTURE_WINDOW_MS=10000,TAP_WINDOW_MS=1000,TOUCH_TAP_MAX_MS=400;
 const gestureNow=()=>globalThis.performance?.now?.()??Date.now();
 let virtualQuotaUntil=0,virtualQuotaTimer=null;
 function quotaRemaining(){return role==="operator"||role==="observer"?Math.max(0,virtualQuotaUntil-gestureNow()):0;}
@@ -238,7 +238,21 @@ e("expand").onclick=async()=>{if(!frameReady)return;const panel=e("screen-panel"
 panel.classList.toggle("expanded");e("expand").textContent=panel.classList.contains("expanded")?"Close expanded view":"Expand screen";};
 document.addEventListener("fullscreenchange",()=>{cancelGeometryGesture();e("expand").textContent=document.fullscreenElement?"Close expanded view":"Expand screen";});
 
-e("screen").onclick=ev=>{const intent=tapIntent;tapIntent=null;if(!intent||!inputReady()||gestureNow()-intent.endedAt<0||gestureNow()-intent.endedAt>=TAP_WINDOW_MS||ev.isTrusted===false||(typeof ev.pointerId==="number"&&ev.pointerId!==intent.pointerId)||(Number.isFinite(ev.timeStamp)&&Number.isFinite(intent.timeStamp)&&Math.abs(ev.timeStamp-intent.timeStamp)>1000)||intent.lifecycle!==lifecycle||intent.ticket!==frameTicket||intent.epoch!==epoch||intent.mode!=="tap")return;if(!sameScreenGeometry(intent.geometry,screenGeometry())){e("status").textContent="Display moved or resized · start a new gesture";return;}if(workspace&&e("pointer-mode").value!=="tap")return;return work(async (n,g)=>{const d=await mutate("/v1/screen/touch",{...intent.point,which:"machine"},n);if(n===epoch&&g===lifecycle&&d?.ok!==false)await frame(n,g);});};
+function consumeTap(intent){
+ if(tapIntent!==intent)return;
+ tapIntent=null;
+ if(!inputReady()||gestureNow()-intent.endedAt<0||gestureNow()-intent.endedAt>=TAP_WINDOW_MS||intent.lifecycle!==lifecycle||intent.ticket!==frameTicket||intent.epoch!==epoch||intent.mode!=="tap")return;
+ if(!sameScreenGeometry(intent.geometry,screenGeometry())){e("status").textContent="Display moved or resized · start a new gesture";return;}
+ if(workspace&&e("pointer-mode").value!=="tap")return;
+ return commitTap(intent.point);
+}
+e("screen").onclick=ev=>{
+ const intent=tapIntent;
+ if(!intent||intent.pointerType==="touch")return; // bounded release owns the touch path
+ if(ev.isTrusted===false||(typeof ev.pointerId==="number"&&ev.pointerId!==intent.pointerId)||(Number.isFinite(ev.timeStamp)&&Number.isFinite(intent.timeStamp)&&Math.abs(ev.timeStamp-intent.timeStamp)>1000)){tapIntent=null;return;}
+ return consumeTap(intent);
+};
+function commitTap(point){return work(async (n,g)=>{const d=await mutate("/v1/screen/touch",{...point,which:"machine"},n);if(n===epoch&&g===lifecycle&&d?.ok!==false)await frame(n,g);});}
 e("type").onclick=()=>{if(!inputReady()||e("text").value.length===0)return;return work(async (n,g)=>{const draft=draftSnapshot("text");const d=await mutate("/v1/screen/type",{text:draft.value,click_first:false,submit:false},n,draft);if(n===epoch&&d?.ok!==false&&g===lifecycle)await frame(n,g);});};
 e("text").onkeydown=ev=>{if(ev.key!=="Enter"||ev.isComposing||ev.keyCode===229)return;ev.preventDefault();if(!ev.repeat&&!e("type").disabled)e("type").onclick();};
 e("save").onclick=()=>work(async n=>{const draft=draftSnapshot("note");await mutate("/v1/vcomp/memory",{text:draft.value},n,draft);});
@@ -263,16 +277,38 @@ function screenGeometry(){
 }
 function sameScreenGeometry(a,b){return !!a&&!!b&&Object.keys(a).every(k=>a[k]===b[k]);}
 function cancelGeometryGesture(){if(gesture||tapIntent){clearGesture();e("status").textContent="Display moved or resized · start a new gesture";}}
+// Touch browsers may emit a valid pointerup without synthesizing a click.
+// Require a bounded, short single-pointer tap and reject the entire excursion,
+// including coalesced movement and swipes returning to their starting point.
+function leftTapArea(start,ev){
+ const outside=p=>!Number.isFinite(p.clientX)||!Number.isFinite(p.clientY)||Math.hypot(p.clientX-start.clientX,p.clientY-start.clientY)>start.tapSlop;
+ return outside(ev)||(ev.getCoalescedEvents?.()??[]).some(outside);
+}
 function coordinate(ev,box=screenGeometry()){
  if(!box)return null;const x=(ev.clientX-box.x)/box.w,y=(ev.clientY-box.y)/box.h;
  return x>=0&&x<1&&y>=0&&y<1?{nx:x,ny:y}:null;
 }
 
-e("screen").onpointerdown=ev=>{clearGesture();if(!inputReady()||ev.isPrimary===false||ev.isTrusted===false||(typeof ev.button==="number"&&ev.button!==0))return;const geometry=screenGeometry(),point=coordinate(ev,geometry);if(!point)return;const mode=workspace?e("pointer-mode").value:"tap";gesture={mode,point,geometry,pointerId:ev.pointerId,epoch,lifecycle,ticket:frameTicket,startedAt:gestureNow()};if(mode==="select"){try{e("screen").setPointerCapture?.(ev.pointerId);}catch(_){clearGesture();return;}ev.preventDefault();}};
+e("screen").onpointerdown=ev=>{clearGesture();if(!inputReady()||ev.isPrimary===false||ev.isTrusted===false||(typeof ev.button==="number"&&ev.button!==0))return;const geometry=screenGeometry(),point=coordinate(ev,geometry);if(!point)return;const mode=workspace?e("pointer-mode").value:"tap";gesture={mode,point,geometry,pointerId:ev.pointerId,epoch,lifecycle,ticket:frameTicket,startedAt:gestureNow(),pointerType:ev.pointerType,clientX:ev.clientX,clientY:ev.clientY,tapSlop:6};if(mode==="select"){try{e("screen").setPointerCapture?.(ev.pointerId);}catch(_){clearGesture();return;}ev.preventDefault();}};
+e("screen").onpointermove=ev=>{if(gesture?.mode==="tap"&&gesture.pointerId===ev.pointerId&&ev.isTrusted!==false&&leftTapArea(gesture,ev)){clearGesture();e("status").textContent="Pointer moved · tap again";}};
+document.addEventListener("pointerdown",ev=>{
+ if(gesture?.mode==="tap"&&gesture.pointerType==="touch"&&ev.pointerType==="touch"&&ev.pointerId!==gesture.pointerId&&ev.isTrusted!==false)clearGesture();
+},true);
 e("pointer-mode").onchange=clearGesture;
 e("screen").onpointercancel=clearGesture;
 e("screen").onlostpointercapture=()=>{if(gesture)clearGesture();};
-e("screen").onpointerup=ev=>{const start=gesture;clearGesture();if(!start||!inputReady()||ev.isTrusted===false||start.pointerId!==ev.pointerId||start.epoch!==epoch||start.lifecycle!==lifecycle||start.ticket!==frameTicket||gestureNow()-start.startedAt<0||gestureNow()-start.startedAt>=GESTURE_WINDOW_MS)return;if(!sameScreenGeometry(start.geometry,screenGeometry())){e("status").textContent="Display moved or resized · start a new gesture";return;}const end=coordinate(ev,start.geometry);if(!end)return;const mode=workspace?e("pointer-mode").value:"tap";if(mode!==start.mode)return;if(mode==="tap"){tapIntent={...start,point:end,timeStamp:ev.timeStamp,endedAt:gestureNow()};return;}if(mode==="move")return work((n,g)=>workspaceAction({action:"move",...end},n,g));if(mode==="select")return work((n,g)=>workspaceAction({action:"select",...start.point,end_nx:end.nx,end_ny:end.ny},n,g));};
+e("screen").onpointerup=ev=>{const start=gesture;clearGesture();if(!start||!inputReady()||ev.isTrusted===false||start.pointerId!==ev.pointerId||start.epoch!==epoch||start.lifecycle!==lifecycle||start.ticket!==frameTicket||gestureNow()-start.startedAt<0||gestureNow()-start.startedAt>=GESTURE_WINDOW_MS)return;if(!sameScreenGeometry(start.geometry,screenGeometry())){e("status").textContent="Display moved or resized · start a new gesture";return;}const end=coordinate(ev,start.geometry);if(!end)return;const mode=workspace?e("pointer-mode").value:"tap";if(mode!==start.mode)return;if(mode==="tap"){
+ if(leftTapArea(start,ev))return;
+ if(start.pointerType==="touch"){
+  // Defer through the pointerup event and recheck the exact geometry/lifecycle:
+  // another listener or responsive layout may invalidate the intent before
+  // delivery. Compatibility clicks do not consume this touch intent.
+  if(ev.pointerType!=="touch"||gestureNow()-start.startedAt>=TOUCH_TAP_MAX_MS)return;
+  const intent=tapIntent={...start,point:end,timeStamp:ev.timeStamp,endedAt:gestureNow()};
+  setTimeout(()=>consumeTap(intent),0);return;
+ }
+ tapIntent={...start,point:end,timeStamp:ev.timeStamp,endedAt:gestureNow()};return;
+}if(mode==="move")return work((n,g)=>workspaceAction({action:"move",...end},n,g));if(mode==="select")return work((n,g)=>workspaceAction({action:"select",...start.point,end_nx:end.nx,end_ny:end.ny},n,g));};
 if(typeof window!=="undefined"){
  window.addEventListener("resize",cancelGeometryGesture);window.addEventListener("orientationchange",cancelGeometryGesture);
  window.addEventListener("scroll",cancelGeometryGesture,{passive:true,capture:true});

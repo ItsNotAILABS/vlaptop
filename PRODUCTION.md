@@ -479,3 +479,6 @@ system; the Fleet server remains authoritative across viewers.
 
 ### Virtual keyboard duplicate-send guard
 Held Enter repeats are ignored, including after a receipt re-enables input. Empty keyboard drafts do not issue a mutation; literal whitespace remains valid text. IME composition stays local. This retains the existing frame, quota, receipt and operator scope gates, and does not change native desktop or chart authority.
+
+### Virtual touch release and tap discrimination
+Some mobile browsers deliver pointerdown/move/up but omit a compatibility click after tiny movement. Virtual touch taps now use an exact short (under 400 ms), primary trusted release within six CSS pixels, rejecting excursion/coalesced movement, multi-touch, cancellation, geometry changes, stale frame and lifecycle changes. A deferred exact-intent check after the release event also rejects same-turn layout changes; compatibility click never consumes the touch intent or duplicates the action. Mouse taps retain the verified click path; native owner-local input, chart read-only authority, selection and frame/receipt guards are unchanged. Physical-device behavior still requires testing.
