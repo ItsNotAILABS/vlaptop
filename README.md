@@ -116,3 +116,7 @@ and printable literal typing, with durable native input receipts. Windows
 physical certification is pending; shared Fleet remains virtual-only. Read
 [owner-local setup and limits](PRODUCTION.md#owner-local-native-desktop-optional-windows-only)
 before starting it. No internet or phone-device tunnel is provided.
+
+### Continuous virtual workstations
+
+See [durable operation archive and receipt continuity](OPERATION-ARCHIVE.md) for the reviewed local virtual-seat journal, exact replay and bounded storage behavior. Native desktop permissions remain separate.

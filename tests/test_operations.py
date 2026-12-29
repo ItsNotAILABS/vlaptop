@@ -205,12 +205,13 @@ def test_legacy_capability_gate_and_capacity(tmp_path, monkeypatch):
     assert legacy.calls == [("GET","/v1/screen/kernel",None)]
     import vlaptop.governed as g
     monkeypatch.setattr(g,"MAX_OPERATIONS",1)
+    monkeypatch.setattr(g,"MAX_ARCHIVE_ROWS",0)
     with http(GovernedKernel(tmp_path / "seat.db","seat",OP,OBS)) as host:
         pc=Screen(host,token=OP)
         committed=pc.remember("first",operation_id="one")
         with pytest.raises(HostError) as quota:
             pc.remember("second",operation_id="two")
-        assert quota.value.status==429
+        assert quota.value.status==507
         # Existing record remains recoverable after capacity is reached.
         assert pc.remember("first",operation_id="one")==committed
         assert len(pc.recall()["notes"])==1

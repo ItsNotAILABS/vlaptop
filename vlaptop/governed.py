@@ -13,6 +13,7 @@ import subprocess
 import threading
 import time
 import uuid
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -27,6 +28,9 @@ READ = {("GET", "/health"), ("GET", "/v1/screen/kernel"),
 MAX_BODY = 65536
 MAX_OUTPUT = 65536
 MAX_OPERATIONS = 2048
+MAX_ARCHIVE_ROWS = 100_000
+MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
+MAX_ARCHIVED_RESPONSE_RAW = 1024 * 1024
 OPERATION_ID = re.compile(r"[a-zA-Z0-9_.:-]{1,128}")
 OPERATION_PATH = "/v1/vcomp/operation"
 FRAME_GUARD_SCHEMA = "vlaptop.frame-guard.v1"
@@ -124,6 +128,45 @@ class DurableBoard(Board):
                     PRIMARY KEY(scope,id)
                 )
             """)
+            # Preserve completed operation identity and exact response while
+            # making the active virtual-seat journal reusable. No uncertain
+            # operation can move out of the active journal.
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS operations_archive (
+                    scope TEXT NOT NULL, id TEXT NOT NULL,
+                    request_sha256 TEXT NOT NULL, started_ns INTEGER NOT NULL,
+                    finished_ns INTEGER NOT NULL, status INTEGER NOT NULL,
+                    response_blob BLOB NOT NULL, response_sha256 TEXT NOT NULL,
+                    raw_bytes INTEGER NOT NULL CHECK(raw_bytes > 0),
+                    PRIMARY KEY(scope,id)
+                );
+                CREATE INDEX IF NOT EXISTS operation_archive_recent ON operations_archive(scope,started_ns DESC,id DESC);
+                CREATE TABLE IF NOT EXISTS operation_archive_usage (
+                    id INTEGER PRIMARY KEY CHECK(id=1), count INTEGER NOT NULL,
+                    compressed_bytes INTEGER NOT NULL
+                );
+                INSERT OR IGNORE INTO operation_archive_usage
+                    SELECT 1,count(*),coalesce(sum(length(response_blob)),0) FROM operations_archive;
+                CREATE TRIGGER IF NOT EXISTS operation_archive_usage_insert
+                    AFTER INSERT ON operations_archive BEGIN
+                    UPDATE operation_archive_usage SET count=count+1,
+                        compressed_bytes=compressed_bytes+length(NEW.response_blob) WHERE id=1;
+                END;
+                CREATE TRIGGER IF NOT EXISTS operation_archive_immutable_update
+                    BEFORE UPDATE ON operations_archive BEGIN SELECT RAISE(ABORT,'archived operation immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS operation_archive_immutable_delete
+                    BEFORE DELETE ON operations_archive BEGIN SELECT RAISE(ABORT,'archived operation immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS operation_archive_immutable_replace
+                    BEFORE INSERT ON operations_archive WHEN EXISTS (
+                        SELECT 1 FROM operations_archive WHERE scope=NEW.scope AND id=NEW.id
+                    ) BEGIN SELECT RAISE(ABORT,'archived operation immutable'); END;
+                -- A rollback to the old writer cannot mistake an archived id
+                -- for a brand-new request and execute it again.
+                CREATE TRIGGER IF NOT EXISTS operation_archive_no_old_replay
+                    BEFORE INSERT ON operations WHEN EXISTS (
+                        SELECT 1 FROM operations_archive WHERE scope=NEW.scope AND id=NEW.id
+                    ) BEGIN SELECT RAISE(ABORT,'archived operation id already recorded'); END;
+            """)
             row = db.execute("SELECT seat,body FROM state WHERE id=1").fetchone()
             if row and row[0] != seat:
                 raise ValueError("seat identity mismatch")
@@ -166,14 +209,66 @@ class DurableBoard(Board):
             "SELECT request_sha256,started_ns,finished_ns,status,response FROM operations WHERE scope=? AND id=?",
             (scope, ident)).fetchone()
         if row is None:
-            return None
-        request_hash, started, finished, status, response = row
+            archived = db.execute(
+                "SELECT request_sha256,started_ns,finished_ns,status,response_blob,response_sha256,raw_bytes "
+                "FROM operations_archive WHERE scope=? AND id=?", (scope, ident)).fetchone()
+            if archived is None:
+                return None
+            request_hash, started, finished, status, blob, sha, size = archived
+            if type(size) is not int or not 0 < size <= MAX_ARCHIVED_RESPONSE_RAW:
+                raise ValueError("invalid archived operation length")
+            try:
+                decoder = zlib.decompressobj()
+                raw = decoder.decompress(blob, size + 1)
+                if len(raw) != size or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
+                    raise ValueError("invalid archived operation compression")
+                if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), sha):
+                    raise ValueError("archived operation integrity mismatch")
+                response = raw.decode("utf-8")
+            except (zlib.error, UnicodeError, TypeError) as exc:
+                raise ValueError("invalid archived operation") from exc
+        else:
+            request_hash, started, finished, status, response = row
         meta = {"schema": "vlaptop.operation.v1", "id": ident,
                 "request_sha256": request_hash, "started_ns": started,
                 "state": "committed" if finished is not None else "uncertain"}
         if finished is not None:
             meta.update(finished_ns=finished, http_status=status)
         return meta, json.loads(response) if response is not None else None
+
+    def archive_completed(self, db):
+        """Move one exact completed response atomically; never evict uncertain IDs.
+
+        The caller holds the seat lock and BEGIN IMMEDIATE. A bounded archive
+        is deliberately fail-closed at its storage limit, not recycled.
+        """
+        if MAX_OPERATIONS <= 0:
+            return False
+        used = db.execute("SELECT count,compressed_bytes FROM operation_archive_usage WHERE id=1").fetchone()
+        if used is None or not 0 <= used[0] <= MAX_ARCHIVE_ROWS or not 0 <= used[1] <= MAX_ARCHIVE_BYTES:
+            return False
+        if used[0] >= MAX_ARCHIVE_ROWS:
+            return False
+        row = db.execute("""
+            SELECT scope,id,request_sha256,started_ns,finished_ns,status,response
+            FROM operations WHERE finished_ns IS NOT NULL AND status IS NOT NULL AND response IS NOT NULL
+                AND length(CAST(response AS BLOB))<=?
+            ORDER BY finished_ns,started_ns,scope,id LIMIT 1
+        """,(MAX_ARCHIVED_RESPONSE_RAW,)).fetchone()
+        if row is None:
+            return False
+        principal, ident, request_hash, started, finished, status, response = row
+        raw = response.encode("utf-8")
+        if not 0 < len(raw) <= MAX_ARCHIVED_RESPONSE_RAW:
+            return False
+        blob = zlib.compress(raw, level=6)
+        if used[1] + len(blob) > MAX_ARCHIVE_BYTES:
+            return False
+        db.execute("INSERT INTO operations_archive VALUES(?,?,?,?,?,?,?,?,?)",
+                   (principal,ident,request_hash,started,finished,status,blob,hashlib.sha256(raw).hexdigest(),len(raw)))
+        if db.execute("DELETE FROM operations WHERE scope=? AND id=? AND finished_ns=?",(principal,ident,finished)).rowcount != 1:
+            raise sqlite3.IntegrityError("archive move lost original operation")
+        return True
 
     def _field_window(self):
         cols = max(1, (self.w - 24) // 4)
@@ -397,7 +492,8 @@ class GovernedKernel:
                         with sqlite3.connect(self.board.path) as db:
                             rows = db.execute(
                                 "SELECT id,started_ns,finished_ns,status FROM operations WHERE scope=? "
-                                "ORDER BY started_ns DESC,id DESC LIMIT 20", (scope,)).fetchall()
+                                "UNION ALL SELECT id,started_ns,finished_ns,status FROM operations_archive WHERE scope=? "
+                                "ORDER BY started_ns DESC,id DESC LIMIT 20", (scope,scope)).fetchall()
                             unresolved = db.execute(
                                 "SELECT id FROM operations WHERE scope=? AND finished_ns IS NULL "
                                 "ORDER BY started_ns DESC,id DESC LIMIT 1", (scope,)).fetchone()
@@ -471,6 +567,8 @@ class GovernedKernel:
             result["durable_operations"] = {
                 "schema": "vlaptop.operation.v1", "status_path": OPERATION_PATH,
                 "paths": sorted(mutation_paths), "max_operations": MAX_OPERATIONS,
+                "completed_archive":{"schema":"vlaptop.operation-archive.v1","max_rows":MAX_ARCHIVE_ROWS,
+                                     "max_compressed_bytes":MAX_ARCHIVE_BYTES,"exact_replay":True},
             }
         receipt = {"schema": "vlaptop.receipt.v1", "id": uuid.uuid4().hex,
                    "seat": self.board.seat, "path": urlsplit(target).path, "method": method,
@@ -502,11 +600,16 @@ class GovernedKernel:
                         return 409, {"ok": False, "error": "operation outcome uncertain; do not replay",
                                      "operation": meta}
                     return meta["http_status"], response
-                if db.execute("SELECT count(*) FROM operations").fetchone()[0] >= MAX_OPERATIONS:
-                    return 429, {"ok": False, "error": "durable operation capacity reached; no action taken"}
+                count = db.execute("SELECT count(*) FROM operations").fetchone()[0]
+                if count >= MAX_OPERATIONS:
+                    if count > MAX_OPERATIONS or not self.board.archive_completed(db):
+                        return 507, {"ok": False, "error": "Seat operation journal full; no action taken. Keep your draft and contact the owner or switch seats.",
+                                     "code":"operation_archive_capacity", "not_started":True,
+                                     "admission":{"schema":"vlaptop.operation-admission.v1","operation_id":ident,
+                                                  "path":path,"state":"not_started","reason":"storage"}}
                 db.execute("INSERT INTO operations(scope,id,request_sha256,started_ns) VALUES(?,?,?,?)",
                            (scope, ident, request_hash, started))
-        except sqlite3.Error:
+        except (sqlite3.Error, ValueError, TypeError):
             return 503, {"ok": False, "error": "operation journal unavailable; no action started"}
 
         try:
