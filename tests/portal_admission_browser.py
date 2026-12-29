@@ -1,3 +1,4 @@
+from fleet_rate_fixture import set_rate,clear_rate
 """Real Fleet portal: definitive pre-admission refusal never traps the operator."""
 import os,time
 from types import SimpleNamespace
@@ -68,12 +69,13 @@ with sync_playwright() as p:
     def quota(route):
      # Actual Fleet gate, a near-boundary quota window to avoid a long fixture.
      clock=int(time.time())//60*60+57
-     fleet_module.time=SimpleNamespace(time=lambda:clock)
+     clock_start=time.monotonic()
+     fleet_module.time=SimpleNamespace(time=lambda:clock+(time.monotonic()-clock_start))
      try:
-      fleet.rate[b["grant_id"]]=(clock//60,120)
+      set_rate(fleet,b["grant_id"],clock//60,120)
       capture(route)
      finally:
-      fleet.rate.pop(b["grant_id"],None);fleet_module.time=time
+      clear_rate(fleet,b["grant_id"])
     page.route("**/v1/vcomp/memory",quota,times=1);page.locator("#save").click()
     wait(page,"()=>document.querySelector('#status').textContent.includes('quota exceeded') && !document.querySelector('#connect').disabled")
     assert len(writes)==n+1 and page.locator("#save").is_disabled()
@@ -116,4 +118,4 @@ with sync_playwright() as p:
     assert page.evaluate("()=>document.documentElement.scrollWidth<=innerWidth")
     print(f"{width}: exact pre-admission 401/429 releases pending only for received proof; previous receipt/drafts retained, explicit new save, malformed proof and 404 fail closed, no replay")
    finally:
-    browser.close();http.shutdown();http.server_close()
+    browser.close();http.shutdown();http.server_close();fleet_module.time=time

@@ -48,16 +48,16 @@ function cancelVirtualRequests(){
  for(const req of virtualRequests){clearTimeout(req.timer);req.controller.abort();}
  virtualRequests.clear();
 }
-function blockVirtualAuth(){
+function blockVirtualAuth(reason="credential"){
  // Only a current authenticated virtual session reaches here. Retain any
  // exact pending receipt and unsent drafts in their existing scoped handoff.
- const unresolved=pending;stashDrafts();epoch++;workTicket++;busy=false;connecting=false;
- cancelVirtualRequests();resetVirtualQuota();stopLive();invalidateFrame("Session authorization expired · input paused");
+ const unresolved=pending,writer=reason==="writer";stashDrafts();epoch++;workTicket++;busy=false;connecting=false;
+ cancelVirtualRequests();resetVirtualQuota();stopLive();invalidateFrame(writer?"Seat writer changed · input paused":"Session authorization expired · input paused");
  token="";role="";scope="";lastOp="";pending=false;guardedInput=false;guardSeat="";sessionLabel="";
  resetFrame();e("notes").textContent="";e("session-info").textContent="No authenticated session";
- e("frame-status").textContent="Session authorization expired · screen hidden";
+ e("frame-status").textContent=writer?"Seat writer changed · screen hidden":"Session authorization expired · screen hidden";
  e("operation").textContent=unresolved?"Pending action retained · reconnect to recover its receipt":"";
- e("status").textContent="Credential expired or revoked · reconnect required";controls();
+ e("status").textContent=writer?"Seat writer changed · reconnect to the current host":"Credential expired or revoked · reconnect required";controls();
 }
 async function api(path,body){
  const requestEpoch=epoch,requestToken=token,virtual=role!=="chart",mutation=Boolean(body?.operation_id);
@@ -80,6 +80,7 @@ async function api(path,body){
    throw err;
   }
   if(currentQuota())holdVirtualQuota(data.retry_after_seconds);
+  if(virtual&&!mutation&&res.status===409&&data.code==="seat_writer_superseded"&&requestEpoch===epoch&&requestToken===token&&!connecting&&(role==="operator"||role==="observer"))blockVirtualAuth("writer");
   if((!res.ok||data.ok===false)&&!(data.operation?.state==="committed"&&data.receipt?.id))throw Object.assign(Error(data.error||"Request refused"),{httpStatus:res.status,code:data.code,retryAfter:data.retry_after_seconds,admission:virtual&&mutation?data.admission:undefined});
   return data;
  }catch(err){
@@ -135,7 +136,7 @@ const id=local.pending?local.id:(data.unresolved_id||local.id||data.recent[0]?.i
 if(id){retain(id,Boolean(local.pending||data.unresolved_id));e("operation").textContent=pending?"Action "+id+" · verify receipt before retrying":"Last action "+id+" · recover its receipt";}}
 function admissionNotStarted(err,id,path){
  const proof=err.admission;
- const reason=err.httpStatus===401?"credential":err.httpStatus===429?"quota":err.httpStatus===507&&err.code==="operation_archive_capacity"?"storage":null;
+ const reason=err.httpStatus===401?"credential":err.httpStatus===429?"quota":err.httpStatus===507&&err.code==="operation_archive_capacity"?"storage":err.httpStatus===409&&err.code==="seat_writer_superseded"?"writer":null;
  return !!reason&&proof?.schema==="vlaptop.operation-admission.v1"&&proof.operation_id===id&&proof.path===path&&proof.state==="not_started"&&proof.reason===reason;
 }
 function restorePriorReceipt(prior){
@@ -158,7 +159,7 @@ catch(err){
    if(err.httpStatus===507)journalFull=true;
    e("operation").textContent=(prior?"Last action "+prior+" · recover its receipt · ":"")+"Action "+id+" not started · draft retained";
   }else e("operation").textContent="Action "+id+" · verify receipt before retrying";
-  if(err.httpStatus===401){blockVirtualAuth();if(refused)e("operation").textContent="Action "+id+" not started · reconnect to resume draft";}
+  if(err.httpStatus===401||(err.httpStatus===409&&err.code==="seat_writer_superseded")){blockVirtualAuth(err.httpStatus===409?"writer":"credential");if(refused)e("operation").textContent="Action "+id+" not started · reconnect to resume draft";}
  }
  throw err;
 }}

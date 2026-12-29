@@ -1,3 +1,4 @@
+from fleet_rate_fixture import set_rate,clear_rate
 """Actual loopback revision recovery, no market calls beyond synthetic fixtures."""
 import os,time
 from pathlib import Path
@@ -103,13 +104,13 @@ with sync_playwright() as play:
         end=len(events);advance(60);pg.locator("#refresh").click();pg.locator("#chart-catalog-refresh").click();assert len(events)==end
         failure[0]=False;advance(60);pg.locator("#refresh").click();ready();assert_current(a,"QNT")
         # Actual Fleet HTTP 429, rather than the upstream catalog's typed 409.
-        with f.lock:f.rate[a["grant_id"]]=(int(time.time())//60,120)
+        with f.lock:set_rate(f,a["grant_id"],int(time.time())//60,120)
         end=len(requests);pg.locator("#refresh").click()
         wait(pg,"()=>document.querySelector('#frame-status').textContent.includes('deferred')")
         assert requests[end:]==[("/v2/chart/frame","POST")]
         pg.locator("#refresh").click();pg.locator("#chart-catalog-refresh").click();pg.wait_for_timeout(100)
         assert requests[end:]==[("/v2/chart/frame","POST")]
-        with f.lock:f.rate.pop(a["grant_id"],None)
+        with f.lock:clear_rate(f,a["grant_id"])
         advance(60);pg.locator("#refresh").click();ready();assert_current(a,"QNT")
         # A late catalog response cannot be applied to B after disconnect.
         rows.append(row("UNI"));advance(60);held=[]

@@ -30,7 +30,13 @@ def test_virtual_archive_exact_replay_scope_and_restart(tmp_path,monkeypatch):
             assert b"one private note" not in raw # compressed; not a claim of encryption
             count,nbytes=db.execute("SELECT count,compressed_bytes FROM operation_archive_usage").fetchone()
             assert count==5 and nbytes==db.execute("SELECT sum(length(response_blob)) FROM operations_archive").fetchone()[0]
-            # Exact old writer SQL cannot reserve an already archived operation.
+            # Exact old writer SQL cannot reserve any operation without a
+            # writer permit, including an already archived operation.
+            with pytest.raises(sqlite3.IntegrityError,match="seat writer permit required"):
+                db.execute("INSERT INTO operations(scope,id,request_sha256,started_ns) VALUES(?,?,?,?)",("fleet:alice","old","legacy",time.time_ns()))
+        # The independent archive guard also blocks a current writer from
+        # accidentally reinserting an archived ID.
+        with f.seats[a].board.write_transaction() as db:
             with pytest.raises(sqlite3.IntegrityError,match="archived operation id already recorded"):
                 db.execute("INSERT INTO operations(scope,id,request_sha256,started_ns) VALUES(?,?,?,?)",("fleet:alice","old","legacy",time.time_ns()))
         assert x.operation("old")["response"]=={k:v for k,v in original.items() if k not in ("seat","principal")}
@@ -65,7 +71,7 @@ def test_archive_exhaustion_and_uncertain_are_not_evicted(tmp_path,monkeypatch):
     assert action("first","one")[1]==first
     assert len(k.dispatch("GET",MEMORY,{},OP)[1]["notes"])==2
     u=GovernedKernel(tmp_path/"u.db","u",OP,OBS)
-    with sqlite3.connect(u.board.path) as db:
+    with u.board.write_transaction() as db:
         db.execute("INSERT INTO operations(scope,id,request_sha256,started_ns) VALUES(?,?,?,?)",("role:operator","unresolved",digest({"method":"POST","path":MEMORY,"body":{"text":"unknown"}}),1))
     assert u.dispatch("POST",MEMORY,{"text":"later","operation_id":"later"},OP)[0]==507
     assert u.dispatch("GET","/v1/vcomp/operation?id=unresolved",{},OP)[1]["operation"]["state"]=="uncertain"

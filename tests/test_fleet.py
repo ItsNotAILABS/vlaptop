@@ -1,3 +1,4 @@
+from fleet_rate_fixture import set_rate,clear_rate
 import sqlite3
 import concurrent.futures
 from vlaptop.fleet import Fleet
@@ -67,10 +68,10 @@ def test_admission_refusal_is_exact_pre_dispatch_only(tmp_path):
                 ("POST",path,{"text":"without-id"})):
         status,body=f.dispatch(method,target,invalid,old["token"])
         assert status==401 and "admission" not in body
-    f.rate[new["grant_id"]]=(int(time.time())//60,120)
+    set_rate(f,new["grant_id"],int(time.time())//60,120)
     status,body=f.dispatch("POST",path,request,new["token"])
     assert status==429 and body["admission"]["reason"]=="quota" and 1<=body["retry_after_seconds"]<=60
-    f.rate.pop(new["grant_id"],None)
+    clear_rate(f,new["grant_id"])
     assert f.dispatch("GET","/v1/vcomp/operation?id="+request["operation_id"],{},new["token"])[0]==404
     assert f.dispatch("GET",path,{},new["token"])[1]["notes"]==[]
     # Ordinary committed responses remain receipt-based, not pre-admission refusal.

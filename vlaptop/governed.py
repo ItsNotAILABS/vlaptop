@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from contextlib import contextmanager
 import hashlib
 import hmac
 import json
@@ -105,6 +106,20 @@ class ContainerRunner:
                 pass
 
 
+class SeatSuperseded(RuntimeError):
+    """A different local writer claimed this seat; never reclaim implicitly."""
+
+
+def _admission_refusal(status, error, reason, path, ident=None, *, code=None):
+    result = {"ok":False,"error":error}
+    if code:result["code"]=code
+    if ident is not None:
+        result["not_started"]=True
+        result["admission"]={"schema":"vlaptop.operation-admission.v1","operation_id":ident,
+                             "path":path,"state":"not_started","reason":reason}
+    return status,result
+
+
 class DurableBoard(Board):
     def __init__(self, path, seat, runner):
         super().__init__(native=None)
@@ -116,7 +131,8 @@ class DurableBoard(Board):
         self._action_db = None
         self.seat = seat
         self.label = seat
-        with sqlite3.connect(self.path) as db:
+        self.writer_id = uuid.uuid4().hex
+        with sqlite3.connect(self.path, timeout=35) as db:
             db.execute("CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), seat TEXT NOT NULL, body TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS receipts (id INTEGER PRIMARY KEY, body TEXT NOT NULL)")
@@ -167,9 +183,42 @@ class DurableBoard(Board):
                         SELECT 1 FROM operations_archive WHERE scope=NEW.scope AND id=NEW.id
                     ) BEGIN SELECT RAISE(ABORT,'archived operation id already recorded'); END;
             """)
+            # Every state/receipt write must be admitted by the currently
+            # claimed writer in the same SQLite transaction. A permit exists
+            # only inside the committing transaction, never across requests.
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS seat_writer (
+                    id INTEGER PRIMARY KEY CHECK(id=1), seat TEXT NOT NULL,
+                    generation INTEGER NOT NULL CHECK(generation>0), writer_id TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS seat_write_permit (
+                    id INTEGER PRIMARY KEY CHECK(id=1), generation INTEGER NOT NULL, writer_id TEXT NOT NULL
+                );
+            """)
+            for table, verbs in (("state",("INSERT","UPDATE","DELETE")),
+                                 ("notes",("INSERT","UPDATE","DELETE")),
+                                 ("receipts",("INSERT","UPDATE","DELETE")),
+                                 ("operations",("INSERT","UPDATE","DELETE")),
+                                 ("operations_archive",("INSERT",))):
+                for verb in verbs:
+                    db.execute(f"""CREATE TRIGGER IF NOT EXISTS seat_writer_{table}_{verb.lower()}
+                        BEFORE {verb} ON {table} WHEN NOT EXISTS (
+                            SELECT 1 FROM seat_write_permit p JOIN seat_writer w ON w.id=p.id
+                            WHERE p.generation=w.generation AND p.writer_id=w.writer_id
+                        ) BEGIN SELECT RAISE(ABORT,'seat writer permit required'); END""")
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT seat,body FROM state WHERE id=1").fetchone()
             if row and row[0] != seat:
                 raise ValueError("seat identity mismatch")
+            previous = db.execute("SELECT seat,generation FROM seat_writer WHERE id=1").fetchone()
+            if previous and previous[0] != seat:
+                raise ValueError("seat writer identity mismatch")
+            if db.execute("SELECT 1 FROM seat_write_permit").fetchone():
+                raise sqlite3.IntegrityError("unexpected persistent seat writer permit")
+            self.writer_generation = (previous[1]+1) if previous else 1
+            db.execute("INSERT INTO seat_writer(id,seat,generation,writer_id) VALUES(1,?,?,?) "
+                       "ON CONFLICT(id) DO UPDATE SET generation=excluded.generation,writer_id=excluded.writer_id",
+                       (seat,self.writer_generation,self.writer_id))
             if row:
                 state = json.loads(row[1])
                 self.field, self.console, self.focus, self.agent = (state[k] for k in ("field","console","focus","agent"))
@@ -178,8 +227,28 @@ class DurableBoard(Board):
                 self.anchor = state.get("anchor", self.caret)
                 self.console_offset = state.get("console_offset", 0)
             else:
+                db.execute("INSERT INTO seat_write_permit VALUES(1,?,?)",(self.writer_generation,self.writer_id))
                 db.execute("INSERT INTO state VALUES(1,?,?)", (seat, json.dumps(self.state())))
+                db.execute("DELETE FROM seat_write_permit WHERE id=1")
         self.paint()
+
+    def require_current_writer(self, db):
+        row = db.execute("SELECT generation,writer_id FROM seat_writer WHERE id=1 AND seat=?",(self.seat,)).fetchone()
+        if row != (self.writer_generation,self.writer_id):
+            raise SeatSuperseded("seat writer was superseded; reconnect to the current host")
+
+    @contextmanager
+    def write_transaction(self):
+        with sqlite3.connect(self.path, timeout=35) as db:
+            db.execute("BEGIN IMMEDIATE")
+            self.require_current_writer(db)
+            db.execute("INSERT INTO seat_write_permit VALUES(1,?,?)",(self.writer_generation,self.writer_id))
+            try:
+                yield db
+            finally:
+                if db.execute("DELETE FROM seat_write_permit WHERE id=1 AND generation=? AND writer_id=?",
+                              (self.writer_generation,self.writer_id)).rowcount!=1:
+                    raise sqlite3.IntegrityError("seat writer permit lost")
 
     def state(self):
         return {k: getattr(self, k) for k in ("field","console","focus","agent","pointer","caret","anchor","console_offset")}
@@ -187,6 +256,8 @@ class DurableBoard(Board):
     def restore(self):
         # A failed SQLite commit must not leave the in-memory screen ahead of disk.
         with sqlite3.connect(self.path) as db:
+            db.execute("BEGIN")
+            self.require_current_writer(db)
             state = json.loads(db.execute("SELECT body FROM state WHERE id=1").fetchone()[0])
         self.field, self.console, self.focus, self.agent = (state[k] for k in ("field","console","focus","agent"))
         self.pointer = tuple(state["pointer"])
@@ -198,7 +269,7 @@ class DurableBoard(Board):
 
     def persist(self, receipt, db=None):
         if db is None:
-            with sqlite3.connect(self.path) as conn:
+            with self.write_transaction() as conn:
                 self.persist(receipt, conn)
             return
         db.execute("UPDATE state SET body=? WHERE id=1", (json.dumps(self.state()),))
@@ -403,7 +474,7 @@ class DurableBoard(Board):
         if self._action_db is not None:
             row = self._action_db.execute("INSERT INTO notes(body) VALUES(?)", (json.dumps(note),))
             return {"ok": True, "note_id": row.lastrowid}
-        with sqlite3.connect(self.path) as db:
+        with self.write_transaction() as db:
             row = db.execute("INSERT INTO notes(body) VALUES(?)", (json.dumps(note),))
             return {"ok": True, "note_id": row.lastrowid}
 
@@ -458,7 +529,7 @@ class GovernedKernel:
             return 401, {"ok": False, "error": "authentication required"}
         return self.dispatch_role(method, target, body, "operator" if op else "observer")
 
-    def dispatch_role(self, method, target, body, role, *, scope=None, frame_scope=None, mutation_paths=DURABLE_MUTATIONS):
+    def dispatch_role(self, method, target, body, role, *, scope=None, frame_scope=None, mutation_paths=DURABLE_MUTATIONS, admission_check=None):
         parsed = urlsplit(target)
         path = parsed.path
         if role not in ("operator", "observer"):
@@ -483,6 +554,10 @@ class GovernedKernel:
                 or "operation_id" not in body or parsed.query or body.get("submit") or body.get("which") not in (None,"machine")):
             return 400, {"ok":False,"error":"frame guard requires durable virtual screen input"}
         with self.lock:
+            if admission_check is not None and not admission_check():
+                ident=body.get("operation_id")
+                valid_id=ident if method=="POST" and path in mutation_paths and not parsed.query and isinstance(ident,str) and OPERATION_ID.fullmatch(ident) else None
+                return _admission_refusal(401,"invalid or expired credential","credential",path,valid_id)
             if method == "GET" and path == OPERATION_PATH:
                 query = parse_qs(parsed.query, keep_blank_values=True)
                 if query == {"recent": ["1"]}:
@@ -518,6 +593,10 @@ class GovernedKernel:
                 meta, response = existing
                 return 200, {"ok": True, "operation": meta, "response": response}
 
+            if getattr(self, "_writer_superseded", False):
+                ident=body.get("operation_id")
+                valid_id=ident if method=="POST" and path in mutation_paths and not parsed.query and isinstance(ident,str) and OPERATION_ID.fullmatch(ident) else None
+                return _admission_refusal(409,"Seat writer superseded; reconnect to the current host","writer",path,valid_id,code="seat_writer_superseded")
             if getattr(self, "_board_unavailable", False):
                 return 503, {"ok": False, "error": "board unavailable until restart"}
 
@@ -529,11 +608,27 @@ class GovernedKernel:
                         not isinstance(ident, str) or not OPERATION_ID.fullmatch(ident)):
                     return 400, {"ok": False, "error": "invalid durable operation"}
                 content = {k: v for k, v in body.items() if k != "operation_id"}
-                return self._mutate(scope, ident, method, path, content, role, frame_scope=frame_scope)
+                return self._mutate(scope, ident, method, path, content, role, frame_scope=frame_scope, admission_check=admission_check)
 
-            status, result, receipt = self._invoke(method, target, body, role, mutation_paths=mutation_paths, frame_scope=frame_scope)
-            self.board.persist(receipt)
-            return status, {**result, "receipt": receipt}
+            try:
+                with self.board.write_transaction() as db:
+                    if admission_check is not None and not admission_check():
+                        return _admission_refusal(401,"invalid or expired credential","credential",path)
+                    self.board._action_db=db
+                    status, result, receipt = self._invoke(method, target, body, role, mutation_paths=mutation_paths, frame_scope=frame_scope)
+                    self.board.persist(receipt,db)
+                return status, {**result, "receipt": receipt}
+            except SeatSuperseded:
+                self._writer_superseded=True
+                self._frame_guards.clear()
+                return _admission_refusal(409,"Seat writer superseded; reconnect to the current host","writer",path,code="seat_writer_superseded")
+            except Exception:
+                self._frame_guards.clear()
+                try:self.board.restore()
+                except SeatSuperseded:self._writer_superseded=True
+                except (sqlite3.Error, ValueError, KeyError, TypeError):self._board_unavailable=True
+                return 503,{"ok":False,"error":"board operation unavailable; reconcile prior state before input"}
+            finally:self.board._action_db=None
 
     def _invoke(self, method, target, body, role, *, mutation_paths=DURABLE_MUTATIONS, frame_scope=None, guard_refused=False):
         started = time.monotonic()
@@ -578,19 +673,21 @@ class GovernedKernel:
                    "result_sha256": digest(result)}
         return status, result, receipt
 
-    def _mutate(self, scope, ident, method, path, body, role, *, frame_scope=None):
+    def _mutate(self, scope, ident, method, path, body, role, *, frame_scope=None, admission_check=None):
         """Persist the intent BEFORE acting; never replay an uncertain operation.
 
         Local board/note changes, response and receipt commit in one transaction.
         A container might have executed before a crash; that outcome is deliberately
         uncertain, not an assertion of exactly-once execution across external systems.
-        Caller already holds the seat's lock; one process per seat DB is required.
+        Caller holds the local seat lock. SQLite writer-generation checks and
+        per-transaction permits prevent a superseded reviewed process from acting.
         """
         request_hash = digest({"method": method, "path": path, "body": body})
         started = time.time_ns()
         try:
-            with sqlite3.connect(self.board.path) as db:
-                db.execute("BEGIN IMMEDIATE")
+            with self.board.write_transaction() as db:
+                if admission_check is not None and not admission_check():
+                    return _admission_refusal(401,"invalid or expired credential","credential",path,ident)
                 existing = self.board.operation(scope, ident, db)
                 if existing is not None:
                     meta, response = existing
@@ -609,17 +706,28 @@ class GovernedKernel:
                                                   "path":path,"state":"not_started","reason":"storage"}}
                 db.execute("INSERT INTO operations(scope,id,request_sha256,started_ns) VALUES(?,?,?,?)",
                            (scope, ident, request_hash, started))
+        except SeatSuperseded:
+            self._writer_superseded=True
+            self._frame_guards.clear()
+            return _admission_refusal(409,"Seat writer superseded; reconnect to the current host","writer",path,ident,code="seat_writer_superseded")
         except (sqlite3.Error, ValueError, TypeError):
             return 503, {"ok": False, "error": "operation journal unavailable; no action started"}
 
         try:
-            with sqlite3.connect(self.board.path) as db:
-                db.execute("BEGIN IMMEDIATE")
+            with self.board.write_transaction() as db:
                 self.board._action_db = db
-                guarded = "frame_guard" in body
-                guard_refused = guarded and not self._consume_frame_guard(frame_scope,body["frame_guard"])
-                content = {k:v for k,v in body.items() if k!="frame_guard"} if guarded else body
-                status, result, receipt = self._invoke(method, path, content, role, guard_refused=guard_refused)
+                if admission_check is not None and not admission_check():
+                    # Already durably reserved, but expired before any effect.
+                    # Store exact committed refusal (not a pre-admission proof).
+                    status,result=401,{"ok":False,"error":"credential expired before operation began","code":"credential_expired_before_effect","not_started":True}
+                    receipt={"schema":"vlaptop.receipt.v1","id":uuid.uuid4().hex,"seat":self.board.seat,
+                             "path":path,"method":method,"role":role,"time_ns":time.time_ns(),
+                             "elapsed_ms":0,"status":status,"ok":False,"result_sha256":digest(result)}
+                else:
+                    guarded = "frame_guard" in body
+                    guard_refused = guarded and not self._consume_frame_guard(frame_scope,body["frame_guard"])
+                    content = {k:v for k,v in body.items() if k!="frame_guard"} if guarded else body
+                    status, result, receipt = self._invoke(method, path, content, role, guard_refused=guard_refused)
                 finished = time.time_ns()
                 operation = {"schema": "vlaptop.operation.v1", "id": ident,
                              "request_sha256": request_hash, "started_ns": started,
@@ -639,6 +747,8 @@ class GovernedKernel:
             self._frame_guards.clear()  # rollback/failure never resurrects a ticket
             try:
                 self.board.restore()
+            except SeatSuperseded:
+                self._writer_superseded=True
             except (sqlite3.Error, ValueError, KeyError, TypeError):
                 # In-memory state is now unsafe: refuse future operations until restart.
                 self._board_unavailable = True

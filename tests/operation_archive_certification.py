@@ -35,7 +35,8 @@ from vlaptop.governed import GovernedKernel
 k=GovernedKernel(sys.argv[1], 'rollback', 'o'*40, 'r'*40)
 status,result=k.dispatch('POST','/v1/vcomp/memory',{'operation_id':'first','text':'one'},'o'*40)
 assert status==503, (status,result)
-assert len(k.dispatch('GET','/v1/vcomp/memory',{},'o'*40)[1]['notes'])==3
+import sqlite3
+with sqlite3.connect(sys.argv[1]) as db:assert db.execute('SELECT count(*) FROM notes').fetchone()==(3,)
 print('exact predecessor denied archived operation reservation without repeating action')
 """
     env={**os.environ,"PYTHONPATH":str(previous)}

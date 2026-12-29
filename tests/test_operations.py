@@ -258,7 +258,7 @@ def test_recent_receipts_metadata_scoped_across_fresh_clients(tmp_path):
 
 def test_recent_metadata_keeps_older_unresolved_visible(tmp_path):
     k=GovernedKernel(tmp_path/"seat.db","seat",OP,OBS)
-    with sqlite3.connect(k.board.path) as db:
+    with k.board.write_transaction() as db:
         db.execute("INSERT INTO operations(scope,id,request_sha256,started_ns) VALUES(?,?,?,?)",
                    ("role:operator","uncertain-old","fixture-hash",1))
         db.executemany("INSERT INTO operations(scope,id,request_sha256,started_ns,finished_ns,status,response) VALUES(?,?,?,?,?,?,?)",
