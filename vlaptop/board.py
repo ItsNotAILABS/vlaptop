@@ -8,7 +8,7 @@ import subprocess
 import sys
 from typing import Any, Dict, List, Optional
 
-from vlaptop.jpeg import encode_jpeg
+from vlaptop.jpeg import FrameJpegEncoder
 
 # 3x5 glyphs, row-major, 3 bits per row. Enough to read the board.
 _FONT = {
@@ -76,6 +76,7 @@ class Board:
         self.h = height
         self.native = native
         self.pixels = bytearray(width * height * 3)
+        self._frame_encoder = FrameJpegEncoder()
         self.pointer = (width // 2, height // 2)
         self.field = ""
         self.console = "vLaptop hardware ready"
@@ -109,7 +110,7 @@ class Board:
         self.paint()
         cropped = self._crop(box)
         scaled = _fit(cropped, box["w"], box["h"], max(1, int(max_w)))
-        return encode_jpeg(scaled[0], scaled[1], scaled[2])
+        return self._frame_encoder.encode(scaled[0], scaled[1], scaled[2])
 
     def tap(self, x: int, y: int) -> None:
         self.pointer = (max(0, min(self.w - 1, int(x))), max(0, min(self.h - 1, int(y))))
@@ -281,13 +282,31 @@ class Board:
         w = max(1, int(box["w"]))
         h = max(1, int(box["h"]))
         out = bytearray(w * h * 3)
+        # Preserve the original per-pixel clamp: negative origins start at
+        # zero, and a request beyond the right/bottom repeats the edge pixel.
+        # Copy each contiguous in-bounds row with a single slice, then pad
+        # only its edge. Full-frame captures no longer loop in Python for
+        # every pixel. Degenerate Board geometry keeps its old path.
+        if self.w <= 0 or self.h <= 0:
+            for yy in range(h):
+                sy = min(self.h - 1, y0 + yy)
+                for xx in range(w):
+                    sx = min(self.w - 1, x0 + xx)
+                    src = (sy * self.w + sx) * 3
+                    dst = (yy * w + xx) * 3
+                    out[dst:dst + 3] = self.pixels[src:src + 3]
+            return bytes(out)
+        sx = min(self.w - 1, x0)
+        count = min(w, self.w - sx)
+        row_bytes = w * 3
         for yy in range(h):
             sy = min(self.h - 1, y0 + yy)
-            for xx in range(w):
-                sx = min(self.w - 1, x0 + xx)
-                src = (sy * self.w + sx) * 3
-                dst = (yy * w + xx) * 3
-                out[dst:dst + 3] = self.pixels[src:src + 3]
+            start = (sy * self.w + sx) * 3
+            row = self.pixels[start:start + count * 3]
+            if count < w:
+                row += row[-3:] * (w - count)
+            dst = yy * row_bytes
+            out[dst:dst + row_bytes] = row
         return bytes(out)
 
 

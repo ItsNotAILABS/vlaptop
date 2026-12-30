@@ -124,3 +124,5 @@ See [durable operation archive and receipt continuity](OPERATION-ARCHIVE.md) for
 The [virtual writer authority guide](WRITER-FENCE.md) explains the durable local writer generation, cross-process grant admission and recovery boundaries.
 
 The Fleet portal also includes [scoped read-only action history](RECEIPT-HISTORY.md), separate from pending-action recovery.
+
+The virtual framebuffer uses [bounded exact-output frame acceleration](FRAME-EFFICIENCY.md); complete JPEG and authorization contracts remain compatible.

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import struct
+from threading import RLock
 
 _ZZ = (
     0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5,
@@ -94,6 +96,9 @@ class _Bits:
             self.buf.append(byte)
             if byte == 255:
                 self.buf.append(0)
+        # Only the un-emitted suffix can affect later entropy bytes. Keeping
+        # emitted bits made the Python integer grow with the entire JPEG.
+        self.acc &= (1 << self.n) - 1
 
     def flush(self) -> None:
         if self.n:
@@ -131,10 +136,17 @@ def _amp(value: int) -> tuple:
     return size, magnitude
 
 
-def _block(bits: _Bits, samples: list, quant: list, prev: int, dc_table: int) -> int:
+def _quantized(samples: list, quant: list) -> list:
     shifted = [sample - 128.0 for sample in samples]
     coeff = _dct(shifted)
-    zz = [int(round(coeff[_ZZ[i]] / quant[i])) for i in range(64)]
+    return [int(round(coeff[_ZZ[i]] / quant[i])) for i in range(64)]
+
+
+def _block(bits: _Bits, samples: list, quant: list, prev: int, dc_table: int) -> int:
+    return _emit_block(bits, _quantized(samples, quant), prev, dc_table)
+
+
+def _emit_block(bits: _Bits, zz, prev: int, dc_table: int) -> int:
     size, magnitude = _amp(zz[0] - prev)
     code, length = _HUFF[(dc_table, 0)][size]
     bits.put(code, length)
@@ -174,8 +186,7 @@ def encode_jpeg(rgb: bytes, width: int, height: int, *, quality: int = 75) -> by
         raise ValueError("frame is empty")
     pad_w = (width + 7) & ~7
     pad_h = (height + 7) & ~7
-    qy = [_quant(_QY, quality)[slot] for slot in _ZZ]
-    qc = [_quant(_QC, quality)[slot] for slot in _ZZ]
+    qy, qc = _quant_tables(quality)
     bits = _Bits()
     prev = [0, 0, 0]
     for by in range(0, pad_h, 8):
@@ -195,6 +206,15 @@ def encode_jpeg(rgb: bytes, width: int, height: int, *, quality: int = 75) -> by
                     planes[2][slot] = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b
             for index, quant in enumerate((qy, qc, qc)):
                 prev[index] = _block(bits, planes[index], quant, prev[index], 0 if index == 0 else 1)
+    return _write_jpeg(bits, pad_w, pad_h, qy, qc)
+
+
+def _quant_tables(quality):
+    y, c = _quant(_QY, quality), _quant(_QC, quality)
+    return [y[slot] for slot in _ZZ], [c[slot] for slot in _ZZ]
+
+
+def _write_jpeg(bits, pad_w, pad_h, qy, qc):
     bits.flush()
     out = bytearray(b"\xff\xd8")
     _marker(out, b"\xff\xe0", b"JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00")
@@ -215,3 +235,103 @@ def encode_jpeg(rgb: bytes, width: int, height: int, *, quality: int = 75) -> by
     out.extend(bits.buf)
     out.extend(b"\xff\xd9")
     return bytes(out)
+
+# Cache only a bounded, instance-local current/previous frame, never a global
+# history of pixels. A 320x184 seat fits easily; oversized captures retain no
+# cached pixels and continue through the compatible stateless full encoder.
+_MAX_CACHED_FRAME_BYTES = 1024 * 1024
+_MAX_CACHED_TILES = 1024
+_TILE_COEFF = struct.Struct("=192h")
+
+
+def _tile(rgb, width, height, bx, by):
+    # Exact replication of edge pixels used by the original full encoder.
+    stride = width * 3
+    count = min(8, width - bx)
+    rows = []
+    for py in range(8):
+        start = min(by + py, height - 1) * stride + bx * 3
+        row = rgb[start:start + count * 3]
+        if count < 8:
+            row += row[-3:] * (8 - count)
+        rows.append(row)
+    return b"".join(rows)
+
+
+def _tile_coefficients(tile, qy, qc):
+    planes = [[0.0] * 64 for _ in range(3)]
+    for slot in range(64):
+        r, g, b = tile[slot * 3:slot * 3 + 3]
+        # Keep the exact arithmetic order of the baseline JPEG encoder.
+        planes[0][slot] = 0.299 * r + 0.587 * g + 0.114 * b
+        planes[1][slot] = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b
+        planes[2][slot] = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b
+    values = tuple(v for plane, quant in zip(planes, (qy, qc, qc))
+                   for v in _quantized(plane, quant))
+    return _TILE_COEFF.pack(*values)
+
+
+class FrameJpegEncoder:
+    """Bounded, exact JPEG coefficient reuse for one local virtual framebuffer.
+
+    Equality is on immutable RGB tile bytes, not a lossy similarity hash.
+    Every changed frame is still emitted as a complete JPEG, with DC
+    predictors recomputed from the original scan order. No protocol delta,
+    persistent cache, global cache or network state is introduced.
+    """
+
+    def __init__(self):
+        self._lock = RLock()
+        self._geometry = None
+        self._rgb = None
+        self._jpeg = None
+        self._tiles = {}
+
+    def _clear(self):
+        self._geometry = self._rgb = self._jpeg = None
+        self._tiles = {}
+
+    def encode(self, rgb, width, height, *, quality=75):
+        with self._lock:
+            # Capture already supplies bytes. Copy mutable callers so the
+            # exact equality basis cannot change after the call.
+            if not isinstance(rgb, bytes):
+                rgb = bytes(rgb)
+            if (width < 1 or height < 1 or
+                    width * height * 3 != len(rgb) or
+                    len(rgb) > _MAX_CACHED_FRAME_BYTES or
+                    ((width + 7) // 8) * ((height + 7) // 8) > _MAX_CACHED_TILES):
+                self._clear()
+                return encode_jpeg(rgb, width, height, quality=quality)
+            quality = max(1, min(100, int(quality)))
+            geometry = (width, height, quality)
+            if geometry == self._geometry and rgb == self._rgb:
+                return self._jpeg
+            prior = self._tiles if geometry == self._geometry else {}
+            qy, qc = _quant_tables(quality)
+            current = {}
+            bits = _Bits()
+            prev = [0, 0, 0]
+            pad_w = (width + 7) & ~7
+            pad_h = (height + 7) & ~7
+            for by in range(0, pad_h, 8):
+                for bx in range(0, pad_w, 8):
+                    tile = _tile(rgb, width, height, bx, by)
+                    coefficients = current.get(tile)
+                    if coefficients is None:
+                        coefficients = prior.get(tile)
+                        if coefficients is None:
+                            coefficients = _tile_coefficients(tile, qy, qc)
+                        current[tile] = coefficients
+                    zz = _TILE_COEFF.unpack(coefficients)
+                    for index in range(3):
+                        prev[index] = _emit_block(bits, zz[index*64:(index+1)*64],
+                                                  prev[index], 0 if index == 0 else 1)
+            result = _write_jpeg(bits, pad_w, pad_h, qy, qc)
+            # If a future encoder configuration produces a large response,
+            # retain neither source pixels nor compressed response.
+            if len(result) > _MAX_CACHED_FRAME_BYTES:
+                self._clear()
+            else:
+                self._geometry, self._rgb, self._jpeg, self._tiles = geometry, rgb, result, current
+            return result
