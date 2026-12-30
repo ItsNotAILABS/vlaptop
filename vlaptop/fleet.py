@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .governed import DURABLE_MUTATIONS, OPERATION_PATH, OPERATION_ID, FRAME_GUARD_SCHEMA, GovernedKernel, server
+from .governed import DURABLE_MUTATIONS, OPERATION_PATH, OPERATION_ID, FRAME_GUARD_SCHEMA, COMPACT_FRAME_SCHEMA, GovernedKernel, server
 
 MAX_SEATS = 128
 MAX_GRANTS = 32
@@ -210,7 +210,7 @@ class Fleet:
                     return self.chart_workstation.read(method,path,body,grant,token_digest)
                 if method=="GET" and path=="/v2/session":
                     if not still_authorized():return err(401,"credential expired or revoked")
-                    return 200,{"ok":True,"seat":seat,"principal":principal,"role":role,"expires":expires,"surface":"virtual-framebuffer","execution":"disabled","native_desktop":False,**({"frame_guard":FRAME_GUARD_SCHEMA} if role=="operator" else {})}
+                    return 200,{"ok":True,"seat":seat,"principal":principal,"role":role,"expires":expires,"surface":"virtual-framebuffer","compact_frame":COMPACT_FRAME_SCHEMA,"execution":"disabled","native_desktop":False,**({"frame_guard":FRAME_GUARD_SCHEMA} if role=="operator" else {})}
                 if (method,path) not in ROUTES:
                     return err(403,"route unavailable in shared fleet")
                 if body.get("submit") or body.get("which") not in (None,"machine","desktop"):

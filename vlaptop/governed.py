@@ -35,6 +35,7 @@ MAX_ARCHIVED_RESPONSE_RAW = 1024 * 1024
 OPERATION_ID = re.compile(r"[a-zA-Z0-9_.:-]{1,128}")
 OPERATION_PATH = "/v1/vcomp/operation"
 FRAME_GUARD_SCHEMA = "vlaptop.frame-guard.v1"
+COMPACT_FRAME_SCHEMA = "vlaptop.compact-frame.v1"
 FRAME_GUARD_TTL = 30
 MAX_FRAME_GUARDS = 128
 GUARDED_INPUT_PATHS = {"/v1/screen/touch", "/v1/screen/type", "/v2/seat/control"}
@@ -545,9 +546,13 @@ class GovernedKernel:
             return 409, {"ok": False, "error": "seat lifecycle is managed by the operator"}
         scope = scope if scope is not None else "role:" + role
         frame_scope = frame_scope if frame_scope is not None else scope
-        # The opt-in only supports the exact full virtual machine display.
+        # Wire-only opt-in; no changes to image bytes, frame guard, or authority.
+        if "compact_frame" in body and (method !="POST" or path!="/v1/screen/see"
+                or parsed.query or body["compact_frame"] is not True):
+            return 400, {"ok":False,"error":"invalid compact frame request"}
+        # The guarded-input opt-in only supports the exact full virtual machine display.
         if "guarded_input" in body and (not op or method!="POST" or path!="/v1/screen/see" or parsed.query
-                or body["guarded_input"] is not True or set(body)-{"guarded_input","which"}
+                or body["guarded_input"] is not True or set(body)-{"guarded_input","which","compact_frame"}
                 or body.get("which","machine")!="machine"):
             return 400, {"ok":False,"error":"invalid guarded frame request"}
         if "frame_guard" in body and (not op or method!="POST" or path not in GUARDED_INPUT_PATHS
@@ -655,6 +660,12 @@ class GovernedKernel:
                 and body.get("guarded_input") is True and result.get("ok")):
             result["frame_guard"] = self._issue_frame_guard(frame_scope,result)
             result["workspace"] = self.board.sense()["workspace"]
+        if (method=="POST" and target=="/v1/screen/see"
+                and body.get("compact_frame") is True and result.get("ok")):
+            # Both aliases carry the same bytes from Kernel.see. Retain the
+            # canonical jpeg_b64 used by the guard and modern clients. Apply
+            # before the existing result receipt digest is calculated.
+            result.pop("base64",None)
         if self.board.last_execution is not None:
             result["execution"] = dict(self.board.last_execution)
             result["ok"] = bool(self.board.last_execution.get("ok"))

@@ -157,13 +157,18 @@ class Screen:
         nw: Optional[float] = None,
         nh: Optional[float] = None,
         max_w: int = 960,
+        compact_frame: bool = False,
     ) -> Dict[str, Any]:
         """JPEG of the screen. Pass nx,ny,nw,nh to zoom a region of the frame.
 
         The returned dict includes jpeg bytes plus geom, matrix, and frame size
         when the host sends them. jpeg is decoded from jpeg_b64 or base64.
+        Set compact_frame=True for the virtual host's single JPEG field. Older
+        hosts may return both aliases; decoding remains compatible.
         """
         body: Dict[str, Any] = {"which": which, "max_w": int(max_w)}
+        if compact_frame is True:
+            body["compact_frame"] = True
         if any(value is not None for value in (nx, ny, nw, nh)):
             if any(value is None for value in (nx, ny, nw, nh)):
                 raise ScreenError("region needs nx, ny, nw, and nh")
