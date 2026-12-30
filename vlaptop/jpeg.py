@@ -100,6 +100,18 @@ class _Bits:
         # emitted bits made the Python integer grow with the entire JPEG.
         self.acc &= (1 << self.n) - 1
 
+    def put_span(self, code: int, length: int) -> None:
+        # A cached AC span may straddle byte boundaries. Stuff each completed
+        # output byte only after combining it with the previous pending suffix.
+        combined = (self.acc << length) | code
+        pending = self.n + length
+        self.n = pending % 8
+        full = pending // 8
+        if full:
+            raw = (combined >> self.n).to_bytes(full, "big")
+            self.buf.extend(raw.replace(b"\xff", b"\xff\x00"))
+        self.acc = combined & ((1 << self.n) - 1)
+
     def flush(self) -> None:
         if self.n:
             self.put((1 << (8 - self.n)) - 1, 8 - self.n)
@@ -286,8 +298,80 @@ def _tile_coefficients(tile, qy, qc):
     return _TILE_COEFF.pack(*values)
 
 
+def _compile_ac(zz, table):
+    """Compile only the block-local AC suffix; never cache a DC difference."""
+    ac = _HUFF[(table, 1)]
+    value, length, run = 0, 0, 0
+    for coefficient in zz[1:]:
+        if coefficient == 0:
+            run += 1
+            continue
+        while run > 15:
+            code, n = ac[0xF0]
+            value = (value << n) | code
+            length += n
+            run -= 16
+        size, magnitude = _amp(coefficient)
+        code, n = ac[(run << 4) | size]
+        value = (value << (n + size)) | (code << size) | magnitude
+        length += n + size
+        run = 0
+    if run:
+        code, n = ac[0x00]
+        value = (value << n) | code
+        length += n
+    # Baseline blocks have 63 AC coefficients, max 16-bit Huffman code
+    # and up to 10-bit magnitude; ZRL consumes 16 zeros. 2,048 bits is
+    # a conservative upper bound that also caps transient integer size.
+    if length > 2048:
+        raise ValueError("AC block length exceeds baseline bound")
+    return zz[0], value, length
+
+
+_AC_HEADER = struct.Struct(">hHhHhH")
+
+
+def _compile_tile(coefficients):
+    zz = _TILE_COEFF.unpack(coefficients)
+    blocks = tuple(_compile_ac(zz[i*64:(i+1)*64], 0 if i == 0 else 1)
+                   for i in range(3))
+    payload = _AC_HEADER.pack(*(item for dc, _, length in blocks for item in (dc, length)))
+    payload += b"".join(ac.to_bytes((length + 7)//8, "big")
+                        for _, ac, length in blocks)
+    # Keep the previous per-tile memory bound (384 payload bytes).
+    # A very dense high-quality block can exceed it; retain the exact
+    # original packed coefficients instead. Length unambiguously selects
+    # the representation. No additional pixel state is retained.
+    return payload if len(payload) < _TILE_COEFF.size else coefficients
+
+
+def _emit_tile(bits, entry, prev):
+    if len(entry) == _TILE_COEFF.size:
+        zz = _TILE_COEFF.unpack(entry)
+        for i in range(3):
+            prev[i] = _emit_block(bits, zz[i*64:(i+1)*64], prev[i], 0 if i == 0 else 1)
+        return
+    header = _AC_HEADER.unpack_from(entry)
+    offset = _AC_HEADER.size
+    for i in range(3):
+        dc, length = header[2*i:2*i+2]
+        end = offset + (length+7)//8
+        ac = int.from_bytes(entry[offset:end], "big")
+        prev[i] = _emit_compiled(bits, (dc, ac, length), prev[i], 0 if i == 0 else 1)
+        offset = end
+
+
+def _emit_compiled(bits, block, prev, table):
+    dc, ac, length = block
+    size, magnitude = _amp(dc - prev)
+    code, n = _HUFF[(table, 0)][size]
+    prefix = (code << size) | magnitude
+    bits.put_span((prefix << length) | ac, n + size + length)
+    return dc
+
+
 class FrameJpegEncoder:
-    """Bounded, exact JPEG coefficient reuse for one local virtual framebuffer.
+    """Bounded, exact JPEG tile and entropy reuse for one local virtual framebuffer.
 
     Equality is on immutable RGB tile bytes, not a lossy similarity hash.
     Every changed frame is still emitted as a complete JPEG, with DC
@@ -332,16 +416,13 @@ class FrameJpegEncoder:
             for by in range(0, pad_h, 8):
                 for bx in range(0, pad_w, 8):
                     tile = _tile(rgb, width, height, bx, by)
-                    coefficients = current.get(tile)
-                    if coefficients is None:
-                        coefficients = prior.get(tile)
-                        if coefficients is None:
-                            coefficients = _tile_coefficients(tile, qy, qc)
-                        current[tile] = coefficients
-                    zz = _TILE_COEFF.unpack(coefficients)
-                    for index in range(3):
-                        prev[index] = _emit_block(bits, zz[index*64:(index+1)*64],
-                                                  prev[index], 0 if index == 0 else 1)
+                    entry = current.get(tile)
+                    if entry is None:
+                        entry = prior.get(tile)
+                        if entry is None:
+                            entry = _compile_tile(_tile_coefficients(tile, qy, qc))
+                        current[tile] = entry
+                    _emit_tile(bits, entry, prev)
             result = _write_jpeg(bits, pad_w, pad_h, qy, qc)
             # If a future encoder configuration produces a large response,
             # retain neither source pixels nor compressed response.

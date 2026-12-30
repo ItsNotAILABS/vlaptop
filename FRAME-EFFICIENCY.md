@@ -25,7 +25,7 @@ The new virtual capture path:
 The cache is per Board instance, guarded by its own lock, with no global,
 disk, native desktop, device, remote or cross-seat state. It retains at
 most 1 MiB each of raw and compressed current capture and 1,024 current
-tiles (192 RGB bytes and 384 packed coefficient bytes per cached tile,
+tiles (192 RGB bytes and at most 384 packed coefficient or entropy-span bytes per cached tile,
 plus Python container overhead). During changed-frame encoding the prior
 and next tile dictionaries may coexist; the prior is discarded thereafter.
 This is an in-memory performance optimization, not secure zeroization.
