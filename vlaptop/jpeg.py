@@ -127,33 +127,31 @@ def _quant(table: tuple, quality: int) -> list:
     return out
 
 
-def _dot8(samples, cos):
-    # Preserve the exact product order and built-in sum semantics, including
-    # compensated float summation on Python 3.12+. Avoid generator dispatch
-    # for each product. No algebraic reassociation or approximate transforms.
+_DCT_SCALE = tuple(0.5 * coeff for coeff in _CK)
+
+
+def _transform8(samples):
+    # Unpack the input vector only once; each frequency still uses the
+    # original ordered products and the runtime's exact built-in sum.
     a, b, c, d, e, f, g, h = samples
-    i, j, k, l, m, n, o, p = cos
-    return sum((a*i, b*j, c*k, d*l, e*m, f*n, g*o, h*p))
+    return [scale * sum((a*i, b*j, c*l, d*m, e*n, f*o, g*p, h*q))
+            for scale, (i, j, l, m, n, o, p, q) in zip(_DCT_SCALE, _COS)]
 
 
 def _dct(block: list) -> list:
     tmp = [0.0] * 64
     for y in range(8):
-        row = block[y * 8:(y + 1) * 8]
-        for k, cos in enumerate(_COS):
-            tmp[y * 8 + k] = 0.5 * _CK[k] * _dot8(row, cos)
+        tmp[y * 8:(y + 1) * 8] = _transform8(block[y * 8:(y + 1) * 8])
     out = [0.0] * 64
     for x in range(8):
-        col = tmp[x::8]
-        for k, cos in enumerate(_COS):
-            out[k * 8 + x] = 0.5 * _CK[k] * _dot8(col, cos)
+        out[x::8] = _transform8(tmp[x::8])
     return out
 
 
 def _amp(value: int) -> tuple:
     if value == 0:
         return 0, 0
-    size = abs(value).bit_length()
+    size = value.bit_length()
     magnitude = value if value > 0 else (1 << size) + value - 1
     return size, magnitude
 
@@ -161,7 +159,7 @@ def _amp(value: int) -> tuple:
 def _quantized(samples: list, quant: list) -> list:
     shifted = [sample - 128.0 for sample in samples]
     coeff = _dct(shifted)
-    return [int(round(coeff[_ZZ[i]] / quant[i])) for i in range(64)]
+    return [round(coeff[index] / divisor) for index, divisor in zip(_ZZ, quant)]
 
 
 def _block(bits: _Bits, samples: list, quant: list, prev: int, dc_table: int) -> int:
@@ -287,8 +285,7 @@ def _tile(rgb, width, height, bx, by):
 
 def _tile_coefficients(tile, qy, qc):
     planes = [[0.0] * 64 for _ in range(3)]
-    for slot in range(64):
-        r, g, b = tile[slot * 3:slot * 3 + 3]
+    for slot, (r, g, b) in enumerate(zip(tile[::3], tile[1::3], tile[2::3])):
         # Keep the exact arithmetic order of the baseline JPEG encoder.
         planes[0][slot] = 0.299 * r + 0.587 * g + 0.114 * b
         planes[1][slot] = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b
@@ -298,9 +295,16 @@ def _tile_coefficients(tile, qy, qc):
     return _TILE_COEFF.pack(*values)
 
 
+# Fixed codebook, not content-derived cached data: Huffman prefix
+# plus its amplitude-slot width, computed once for each baseline AC symbol.
+_AC_PREFIX = tuple({symbol: (code << (symbol & 15), length + (symbol & 15))
+                    for symbol, (code, length) in _HUFF[(table, 1)].items()}
+                   for table in (0, 1))
+
+
 def _compile_ac(zz, table):
     """Compile only the block-local AC suffix; never cache a DC difference."""
-    ac = _HUFF[(table, 1)]
+    ac = _AC_PREFIX[table]
     value, length, run = 0, 0, 0
     for coefficient in zz[1:]:
         if coefficient == 0:
@@ -311,10 +315,11 @@ def _compile_ac(zz, table):
             value = (value << n) | code
             length += n
             run -= 16
-        size, magnitude = _amp(coefficient)
+        size = coefficient.bit_length()
+        magnitude = coefficient if coefficient > 0 else (1 << size) + coefficient - 1
         code, n = ac[(run << 4) | size]
-        value = (value << (n + size)) | (code << size) | magnitude
-        length += n + size
+        value = (value << n) | code | magnitude
+        length += n
         run = 0
     if run:
         code, n = ac[0x00]
