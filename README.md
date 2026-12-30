@@ -122,3 +122,5 @@ before starting it. No internet or phone-device tunnel is provided.
 See [durable operation archive and receipt continuity](OPERATION-ARCHIVE.md) for the reviewed local virtual-seat journal, exact replay and bounded storage behavior. Native desktop permissions remain separate.
 
 The [virtual writer authority guide](WRITER-FENCE.md) explains the durable local writer generation, cross-process grant admission and recovery boundaries.
+
+The Fleet portal also includes [scoped read-only action history](RECEIPT-HISTORY.md), separate from pending-action recovery.
