@@ -115,16 +115,26 @@ def _quant(table: tuple, quality: int) -> list:
     return out
 
 
+def _dot8(samples, cos):
+    # Preserve the exact product order and built-in sum semantics, including
+    # compensated float summation on Python 3.12+. Avoid generator dispatch
+    # for each product. No algebraic reassociation or approximate transforms.
+    a, b, c, d, e, f, g, h = samples
+    i, j, k, l, m, n, o, p = cos
+    return sum((a*i, b*j, c*k, d*l, e*m, f*n, g*o, h*p))
+
+
 def _dct(block: list) -> list:
     tmp = [0.0] * 64
     for y in range(8):
         row = block[y * 8:(y + 1) * 8]
-        for k in range(8):
-            tmp[y * 8 + k] = 0.5 * _CK[k] * sum(row[n] * _COS[k][n] for n in range(8))
+        for k, cos in enumerate(_COS):
+            tmp[y * 8 + k] = 0.5 * _CK[k] * _dot8(row, cos)
     out = [0.0] * 64
     for x in range(8):
-        for k in range(8):
-            out[k * 8 + x] = 0.5 * _CK[k] * sum(tmp[n * 8 + x] * _COS[k][n] for n in range(8))
+        col = tmp[x::8]
+        for k, cos in enumerate(_COS):
+            out[k * 8 + x] = 0.5 * _CK[k] * _dot8(col, cos)
     return out
 
 
@@ -248,6 +258,11 @@ def _tile(rgb, width, height, bx, by):
     # Exact replication of edge pixels used by the original full encoder.
     stride = width * 3
     count = min(8, width - bx)
+    if count == 8 and by + 8 <= height:
+        # Interior tile: one fixed slice per row. Edges preserve replication.
+        start = by * stride + bx * 3
+        return b"".join(rgb[start + offset:start + offset + 24]
+                        for offset in range(0, 8 * stride, stride))
     rows = []
     for py in range(8):
         start = min(by + py, height - 1) * stride + bx * 3

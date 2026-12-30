@@ -125,4 +125,4 @@ The [virtual writer authority guide](WRITER-FENCE.md) explains the durable local
 
 The Fleet portal also includes [scoped read-only action history](RECEIPT-HISTORY.md), separate from pending-action recovery.
 
-The virtual framebuffer uses [bounded exact-output frame acceleration](FRAME-EFFICIENCY.md); complete JPEG and authorization contracts remain compatible.
+The virtual framebuffer uses [bounded exact-output frame acceleration](FRAME-EFFICIENCY.md); complete JPEG and authorization contracts remain compatible. [Exact transform acceleration](DCT-EFFICIENCY.md) further reduces cache-miss compute.
