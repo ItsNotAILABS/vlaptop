@@ -116,3 +116,14 @@ and printable literal typing, with durable native input receipts. Windows
 physical certification is pending; shared Fleet remains virtual-only. Read
 [owner-local setup and limits](PRODUCTION.md#owner-local-native-desktop-optional-windows-only)
 before starting it. No internet or phone-device tunnel is provided.
+
+
+### Optional local research evidence viewport
+
+The [Internet Laptop source repository](https://github.com/FreddyCreates/internet-laptop)
+provides a separate, bounded public-reference search module. The optional local
+[research evidence viewport](RESEARCH-VIEW.md) consumes its read-only result
+contract using this main branch’s existing JPEG and geometry functions. Search
+references are untrusted data; this is not a hosted browser, native computer
+access, page-content reader, or live-provider certification. The existing
+SCREEN-KERNEL host routes and device/agent permissions are unchanged.
