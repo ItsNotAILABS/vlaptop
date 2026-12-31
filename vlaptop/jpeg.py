@@ -411,10 +411,12 @@ class FrameJpegEncoder:
         self._rgb = None
         self._jpeg = None
         self._tiles = {}
+        self._bands = ()
 
     def _clear(self):
         self._geometry = self._rgb = self._jpeg = None
         self._tiles = {}
+        self._bands = ()
 
     def encode(self, rgb, width, height, *, quality=75):
         with self._lock:
@@ -432,24 +434,40 @@ class FrameJpegEncoder:
             geometry = (width, height, quality)
             if geometry == self._geometry and rgb == self._rgb:
                 return self._jpeg
-            prior = self._tiles if geometry == self._geometry else {}
+            same_geometry = geometry == self._geometry
+            prior = self._tiles if same_geometry else {}
+            prior_bands = self._bands if same_geometry else ()
+            prior_rgb = self._rgb if same_geometry else None
             qy, qc = _quant_tables(quality)
-            current = {}
+            current = {}  # tile -> canonical (tile, encoded entry) pair
+            bands = []
             bits = _Bits()
             prev = [0, 0, 0]
             previous_entry = None
             repeat_span = None
             pad_w = (width + 7) & ~7
             pad_h = (height + 7) & ~7
-            for by in range(0, pad_h, 8):
-                for bx in range(0, pad_w, 8):
-                    tile = _tile(rgb, width, height, bx, by)
-                    entry = current.get(tile)
-                    if entry is None:
-                        entry = prior.get(tile)
-                        if entry is None:
-                            entry = _compile_tile(_tile_coefficients(tile, qy, qc))
-                        current[tile] = entry
+            stride = width * 3
+            for band_index, by in enumerate(range(0, pad_h, 8)):
+                start, stop = by * stride, min(by + 8, height) * stride
+                # Exact contiguous row-band equality uses the already retained
+                # immutable framebuffer. No new pixel history or similarity hash.
+                if prior_rgb is not None and band_index < len(prior_bands) and rgb[start:stop] == prior_rgb[start:stop]:
+                    row_pairs = [current.setdefault(pair[0], pair) for pair in prior_bands[band_index]]
+                else:
+                    row_pairs = []
+                    for bx in range(0, pad_w, 8):
+                        tile = _tile(rgb, width, height, bx, by)
+                        pair = current.get(tile)
+                        if pair is None:
+                            entry = prior.get(tile)
+                            if entry is None:
+                                entry = _compile_tile(_tile_coefficients(tile, qy, qc))
+                            pair = (tile, entry)
+                            current[tile] = pair
+                        row_pairs.append(pair)
+                bands.append(tuple(row_pairs))
+                for _, entry in row_pairs:
                     # A consecutive identical compact entropy entry has the
                     # same absolute DC values as the preceding tile. Reuse
                     # its combined zero-difference span without re-reading
@@ -468,5 +486,7 @@ class FrameJpegEncoder:
             if len(result) > _MAX_CACHED_FRAME_BYTES:
                 self._clear()
             else:
-                self._geometry, self._rgb, self._jpeg, self._tiles = geometry, rgb, result, current
+                self._geometry, self._rgb, self._jpeg = geometry, rgb, result
+                self._tiles = {tile: pair[1] for tile, pair in current.items()}
+                self._bands = tuple(bands)
             return result
