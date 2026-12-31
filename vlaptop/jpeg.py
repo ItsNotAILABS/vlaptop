@@ -366,6 +366,27 @@ def _emit_tile(bits, entry, prev):
         offset = end
 
 
+def _repeat_compact_span(entry):
+    """Exact entropy span after the immediately preceding identical tile.
+
+    Each plane's DC difference is zero. Keep the compressed AC suffix and
+    combine all three planes before byte stuffing in the stream writer.
+    Only a single transient span is retained by the caller.
+    """
+    header = _AC_HEADER.unpack_from(entry)
+    offset = _AC_HEADER.size
+    value, length = 0, 0
+    for i in range(3):
+        ac_length = header[2*i+1]
+        end = offset + (ac_length+7)//8
+        ac = int.from_bytes(entry[offset:end], "big")
+        dc, dc_length = _HUFF[(0 if i == 0 else 1, 0)][0]
+        value = (((value << dc_length) | dc) << ac_length) | ac
+        length += dc_length + ac_length
+        offset = end
+    return value, length
+
+
 def _emit_compiled(bits, block, prev, table):
     dc, ac, length = block
     size, magnitude = _amp(dc - prev)
@@ -416,6 +437,8 @@ class FrameJpegEncoder:
             current = {}
             bits = _Bits()
             prev = [0, 0, 0]
+            previous_entry = None
+            repeat_span = None
             pad_w = (width + 7) & ~7
             pad_h = (height + 7) & ~7
             for by in range(0, pad_h, 8):
@@ -427,7 +450,18 @@ class FrameJpegEncoder:
                         if entry is None:
                             entry = _compile_tile(_tile_coefficients(tile, qy, qc))
                         current[tile] = entry
-                    _emit_tile(bits, entry, prev)
+                    # A consecutive identical compact entropy entry has the
+                    # same absolute DC values as the preceding tile. Reuse
+                    # its combined zero-difference span without re-reading
+                    # each block. Dense fallback stays on its original path.
+                    if entry is previous_entry and len(entry) != _TILE_COEFF.size:
+                        if repeat_span is None:
+                            repeat_span = _repeat_compact_span(entry)
+                        bits.put_span(*repeat_span)
+                    else:
+                        _emit_tile(bits, entry, prev)
+                        previous_entry = entry
+                        repeat_span = None
             result = _write_jpeg(bits, pad_w, pad_h, qy, qc)
             # If a future encoder configuration produces a large response,
             # retain neither source pixels nor compressed response.
