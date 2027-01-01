@@ -50,7 +50,7 @@ with sync_playwright() as p:
        assert pg.locator("#type").is_disabled()
    try:
     pg.goto(base);connect(a);ready()
-    assert seen[-1]=={"which":"machine","guarded_input":True}
+    assert seen[-1]=={"which":"machine","guarded_input":True,"compact_frame":True}
     assert "frame-bound input" in pg.locator("#frame-status").inner_text()
     # Same reproduced case: B changes focus after A's decoded Field frame.
     assert other({"action":"focus","target":"Console"})[0]==200

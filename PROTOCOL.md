@@ -63,3 +63,28 @@ The standalone host boots one machine on every operating system.
 | console | shell | `Run`, `POST /v1/vcomp/shell`, and `type` with `submit` run on this computer |
 
 `which=desktop` uses the physical Windows monitor when the host is Windows. Every other device uses the framebuffer, so the picture and the controls stay the same. `GET /v1/screen/hardware` and `GET /v1/screen/kernel` both carry the hardware object. `click` on the framebuffer returns `match`, `role`, and `rect`.
+
+### Opt-in compact virtual frame
+
+Authenticated governed virtual seats accept `compact_frame: true` on
+`POST /v1/screen/see`. The response retains `jpeg_b64` and omits only the
+legacy duplicate `base64` field. Omit the option to preserve the original
+two-alias response. The JPEG bytes, geometry, transform, guard and receipt
+semantics remain unchanged. The option is also accepted on guarded full
+machine captures; it does not relax guard validation or grant input rights.
+It is not accepted on mutation routes or query-bearing frame requests.
+
+Fleet virtual sessions advertise `compact_frame: "vlaptop.compact-frame.v1"`.
+The bundled portal requests compact frames only after receiving that
+capability on the authenticated session; other hosts and chart sessions
+retain their prior request shape. Python clients may explicitly use
+`see("machine", compact_frame=True)`. Standalone and older hosts may still
+return the legacy response. The option does not change native capture,
+chart responses, seat permissions, network services or transport security.
+
+Measured on the actual local governed HTTP server, excluding HTTP headers
+and without compression: full frame 15,155→7,880 bytes (48.00%), cropped
+frame 4,296→2,463 bytes (42.67%), guarded frame 15,652→8,377 bytes (46.48%).
+The JPEG bytes were identical in each pair. Receipt timestamps and frame
+contents vary; these are measured examples, not guaranteed bandwidth,
+latency or remote-network performance.

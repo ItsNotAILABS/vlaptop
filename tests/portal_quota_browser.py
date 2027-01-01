@@ -1,3 +1,4 @@
+from fleet_rate_fixture import set_rate,clear_rate
 """Actual virtual Fleet grant quota: stop polling, preserve work, resume on fresh frame."""
 import os,time
 from pathlib import Path
@@ -25,7 +26,9 @@ with sync_playwright() as p:
    def wall():return origin[0]+time.monotonic()-origin[1]
    fleet_module.time=SimpleNamespace(time=wall)
    def near_reset():
-    origin[:]=[int(time.time())//60*60+55,time.monotonic()]
+    current=max(int(wall()),int(time.time()));target=current//60*60+55
+    if target<current:target+=60
+    origin[:]=[target,time.monotonic()]
    admin="fixture-"+"a"*40;f=Fleet(tmp,admin)
    seat=f.dispatch("POST","/v2/admin/seats",{"name":"quota-fixture"},admin)[1]["seat"]
    def grant(principal,role="operator"):
@@ -48,7 +51,7 @@ with sync_playwright() as p:
    def ready():wait(page,"()=>!document.querySelector('#type').disabled && !document.querySelector('#save').disabled")
    def writes():return [x for x in requests if x[0]=="POST" and x[1] in ("/v1/vcomp/memory","/v1/screen/type","/v1/screen/touch","/v2/seat/control")]
    def quota(g,route):
-    near_reset();f.rate[g["grant_id"]]=(int(wall())//60,120)
+    near_reset();set_rate(f,g["grant_id"],int(wall())//60,120)
     r=route.fetch();assert r.status==429;refusals.append(r.json());route.fulfill(response=r)
    def paused():
     wait(page,"()=>document.querySelector('#status').textContent.toLowerCase().includes('quota exceeded')")
@@ -99,7 +102,7 @@ with sync_playwright() as p:
     # and cannot pause a freshly authenticated different operator.
     page.locator("#disconnect").click();connect(unknown);ready()
     def late(route):
-     near_reset();f.rate[unknown["grant_id"]]=(int(wall())//60,120)
+     near_reset();set_rate(f,unknown["grant_id"],int(wall())//60,120)
      r=route.fetch();assert r.status==429
      page.locator("#disconnect").click();connect(operator)
      try:route.fulfill(response=r)
@@ -108,10 +111,10 @@ with sync_playwright() as p:
     ready();assert not page.locator("#refresh").is_disabled() and len(writes())==n+2
     # A current 429 without the exact pre-admission marker imposes cooldown
     # but does not clear an uncertain mutation after transport/proxy corruption.
-    page.locator("#disconnect").click();f.rate.pop(unknown["grant_id"],None);connect(unknown);ready()
+    page.locator("#disconnect").click();clear_rate(f,unknown["grant_id"]);connect(unknown);ready()
     page.locator("#note").fill("unknown-quota")
     def malformed(route):
-     near_reset();f.rate[unknown["grant_id"]]=(int(wall())//60,120)
+     near_reset();set_rate(f,unknown["grant_id"],int(wall())//60,120)
      r=route.fetch();assert r.status==429
      d=r.json();d.pop("admission");route.fulfill(status=429,json=d)
     page.route("**/v1/vcomp/memory",malformed,times=1);page.locator("#save").click();paused()

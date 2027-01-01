@@ -44,6 +44,7 @@ class ChartWorkstation:
             if "catalog_read" not in columns:db.execute("ALTER TABLE chart_contracts ADD COLUMN catalog_read INTEGER NOT NULL DEFAULT 0")
     def admin(self,body):
         with self.fleet.db() as db:
+            db.execute("BEGIN IMMEDIATE")
             seat,principal,account,assets=(body.get(k) for k in ("seat","principal","account","assets"))
             all_catalog=body.get("catalog_read",False)
             if type(all_catalog) is not bool:return err(400,"invalid catalog scope")
@@ -136,6 +137,8 @@ class ChartWorkstation:
         finally:
             self.fleet.lock.acquire()
         with self.fleet.db() as db:
-            if not db.execute("SELECT 1 FROM grants WHERE id=? AND digest=? AND revoked=0 AND expires>?",(ident,digest,int(time.time()))).fetchone():
+            db.execute("BEGIN IMMEDIATE")
+            current=db.execute("SELECT expires FROM grants WHERE id=? AND digest=? AND revoked=0",(ident,digest)).fetchone()
+            if not current or self.fleet.observe_grant_clock(db,ident,current[0],int(time.time()))[0]!="active":
                 return err(401,"credential expired or revoked")
         return result

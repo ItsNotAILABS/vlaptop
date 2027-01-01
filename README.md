@@ -127,3 +127,13 @@ contract using this main branch’s existing JPEG and geometry functions. Search
 references are untrusted data; this is not a hosted browser, native computer
 access, page-content reader, or live-provider certification. The existing
 SCREEN-KERNEL host routes and device/agent permissions are unchanged.
+
+### Continuous virtual workstations
+
+See [durable operation archive and receipt continuity](OPERATION-ARCHIVE.md) for the reviewed local virtual-seat journal, exact replay and bounded storage behavior. Native desktop permissions remain separate.
+
+The [virtual writer authority guide](WRITER-FENCE.md) explains the durable local writer generation, cross-process grant admission and recovery boundaries.
+
+The Fleet portal also includes [scoped read-only action history](RECEIPT-HISTORY.md), separate from pending-action recovery.
+
+The virtual framebuffer uses [bounded exact-output frame acceleration](FRAME-EFFICIENCY.md); complete JPEG and authorization contracts remain compatible. [Exact transform acceleration](DCT-EFFICIENCY.md) reduces cache-miss compute and [entropy-span reuse](ENTROPY-EFFICIENCY.md) reduces changed-frame entropy work. [Dense-frame kernel optimization](DENSE-KERNEL.md) removes redundant exact transform and Huffman arithmetic. A [negotiated compact virtual frame](PROTOCOL.md#opt-in-compact-virtual-frame) avoids sending duplicate JPEG bytes.

@@ -2,11 +2,12 @@
 :root{color-scheme:dark;font:16px system-ui;background:#091018;color:#e8f4f1}*{box-sizing:border-box}main{max-width:960px;margin:auto;padding:24px}header{border-bottom:1px solid #29443e;margin-bottom:24px}small{color:#91b5aa}section{background:#13201f;border:1px solid #314842;border-radius:16px;padding:20px;margin:16px 0}input,button{font:inherit;padding:12px;border:1px solid #46665b;border-radius:9px;color:inherit;background:#091814;width:100%;margin:5px 0}button{background:#a9edcf;color:#102c20;font-weight:600;cursor:pointer}button:disabled{opacity:.45}#screen{display:block;width:100%;aspect-ratio:320/184;object-fit:fill;background:#080a10;border:1px solid #45675b;image-rendering:pixelated;touch-action:manipulation;user-select:none;-webkit-user-select:none}#screen[aria-disabled=true]{cursor:default}#screen-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}#screen-tools button{flex:1;min-width:125px}#frame-status{display:block;min-height:1.4em}#screen-panel.expanded{position:fixed;inset:0;z-index:10;margin:0;overflow:auto;background:#091018;border-radius:0;padding:12px}#screen-panel:fullscreen{background:#091018;width:100%;height:100%;overflow:auto;padding:12px;display:flex;flex-direction:column;justify-content:center}#screen-panel:fullscreen #screen{width:min(100%,1000px);height:auto;align-self:center;object-fit:fill}#screen[hidden]{display:none}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}label{display:block;margin-top:10px}.grid{display:grid;grid-template-columns:2fr 1fr;gap:16px}@media(max-width:700px){main{padding:10px}section{padding:14px}.grid{grid-template-columns:1fr}h1{font-size:1.5rem}#screen-tools button{font-size:.95rem;min-height:48px}}
 main{max-width:1280px}header{display:flex;gap:18px;align-items:center;justify-content:space-between}h1{letter-spacing:-.04em;margin:6px 0;font-size:30px}h2{font-size:17px;margin:8px 0 14px}header p{color:#a0adaf;font-size:13px;margin:4px 0}section{background:#13191e;border-color:#314047}button{background:#19282c;color:#d5e6e3;border-color:#3c5356}button.primary{background:#8af0ce;color:#102c20}small{color:#a4b9ba}#screen{border-radius:9px;touch-action:none}#screen-panel{min-width:0}.keyrow{display:flex;flex-wrap:wrap;gap:6px}.keyrow button{flex:1;min-width:65px;width:auto;font-size:13px;padding:9px;min-height:44px}.session{display:grid;grid-template-columns:2fr 1fr 1fr;align-items:end;gap:8px}.session label{grid-column:1/-1}.session #status,.session #operation,.session #session-info{grid-column:1/-1;font-size:13px;margin:4px 0;overflow-wrap:anywhere}.session #recover{grid-column:1/-1}.grid{grid-template-columns:minmax(0,3fr) minmax(240px,1fr)}#screen-panel h2{display:flex;justify-content:space-between}#screen[aria-disabled=false]{cursor:crosshair}#workspace-info{display:block;color:#a5b9bd;margin:10px 0;font-size:13px}.pointer-mode{display:flex;gap:8px;align-items:center}select{font:inherit;background:#111b20;color:#dbe8e8;padding:10px;border:1px solid #42555a;border-radius:8px;min-height:44px;flex:1}.display-caption{font-size:12px;color:#a4b9ba}.side-label{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#a7bdb9}@media(max-width:700px){header{display:block}.grid{grid-template-columns:1fr}.session{grid-template-columns:1fr 1fr}.session #token{grid-column:1/-1}#screen-tools button{min-width:70px}.keyrow button{min-width:58px}}
 .chart-workbench{border:0;padding:0;margin:0 0 12px;background:transparent}.chart-workbench[hidden]{display:none}.chart-workbench select,.chart-workbench input{width:100%;max-width:none}.chart-fields{display:grid;grid-template-columns:2fr 1fr;gap:8px}.chart-workbench small{display:block;overflow-wrap:anywhere}.chart-view #screen{touch-action:pan-y;image-rendering:auto;object-fit:contain}.chart-view .chart-hide{display:none}.chart-view .grid{grid-template-columns:minmax(0,1fr)}.chart-view #screen-panel{min-width:0}.chart-view #screen-panel h2 small{display:none}@media(max-width:700px){.chart-fields{grid-template-columns:1fr}}
-</style></head><body><main><header><small>ITSNOTAI LABS · SCREEN-KERNEL</small><h1>vLaptop Fleet</h1><p>Private virtual computing seats for humans and agents.</p></header><section class="session"><label for="token">Seat credential</label><input id="token" type="password" autocomplete="off"><button class="primary" id="connect">Connect</button><button id="disconnect">Disconnect</button><p id="status" role="status" aria-live="polite">Not connected</p><button id="recover" disabled>Recover last action receipt</button><p id="session-info">No authenticated session</p><p id="operation" role="status" aria-live="polite"></p></section><div class="grid"><section id="screen-panel"><h2>Workspace <small>VIRTUAL DISPLAY</small></h2><div id="chart-workbench" class="chart-workbench" hidden><small id="chart-scope"></small><label for="chart-search">Market search</label><input id="chart-search" type="search" autocomplete="off" placeholder="Exact market, symbol or venue"><div class="chart-fields"><div><label for="chart-market">Market</label><select id="chart-market"></select></div><div><label for="chart-interval">Chart view</label><select id="chart-interval"></select></div></div><button id="chart-catalog-refresh">Refresh market catalog</button><small id="chart-catalog-status" role="status"></small></div><img id="screen" alt="Current virtual framebuffer. Operators can tap controls." hidden aria-disabled="true"><div id="screen-tools"><button id="refresh" disabled>Refresh</button><button id="live" disabled aria-pressed="false">Live view: off</button><button id="expand" disabled>Expand screen</button></div><small id="frame-status" role="status" aria-live="off">No frame</small><p class="display-caption chart-hide">A real virtual framebuffer, not a Windows desktop or phone camera. Shared fleet has no native OS or shell access.</p>
+#history-panel[hidden]{display:none}#history-panel{grid-column:1/-1;border:1px solid #314047;border-radius:10px;padding:12px;min-width:0}#history-panel h3{font-size:14px;margin:0 0 8px}#history-panel p{font-size:12px;margin:7px 0;overflow-wrap:anywhere;color:#a4b9ba}#history-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}#history-actions select{min-width:0;width:100%;max-width:100%;flex:1 1 240px}#history-actions button{flex:1 1 110px;min-height:44px}#history-toggle{grid-column:1/-1}
+</style></head><body><main><header><small>ITSNOTAI LABS · SCREEN-KERNEL</small><h1>vLaptop Fleet</h1><p>Private virtual computing seats for humans and agents.</p></header><section class="session"><label for="token">Seat credential</label><input id="token" type="password" autocomplete="off"><button class="primary" id="connect">Connect</button><button id="disconnect">Disconnect</button><p id="status" role="status" aria-live="polite">Not connected</p><button id="recover" disabled>Recover last action receipt</button><p id="session-info">No authenticated session</p><p id="operation" role="status" aria-live="polite"></p><button id="history-toggle" type="button" disabled aria-expanded="false" aria-controls="history-panel">Action history</button><div id="history-panel" hidden><h3>Recent action receipts</h3><p>Read-only metadata for this authenticated seat and principal. Inspecting a past action does not resolve or resend the current pending action.</p><div id="history-actions"><label for="history-select">Choose a recorded action</label><select id="history-select" disabled></select><button id="history-refresh" type="button" disabled>Refresh history</button><button id="history-inspect" type="button" disabled>Inspect receipt</button></div><p id="history-status" role="status" aria-live="polite"></p><p id="history-receipt" role="status" aria-live="polite"></p></div></section><div class="grid"><section id="screen-panel"><h2>Workspace <small>VIRTUAL DISPLAY</small></h2><div id="chart-workbench" class="chart-workbench" hidden><small id="chart-scope"></small><label for="chart-search">Market search</label><input id="chart-search" type="search" autocomplete="off" placeholder="Exact market, symbol or venue"><div class="chart-fields"><div><label for="chart-market">Market</label><select id="chart-market"></select></div><div><label for="chart-interval">Chart view</label><select id="chart-interval"></select></div></div><button id="chart-catalog-refresh">Refresh market catalog</button><small id="chart-catalog-status" role="status"></small></div><img id="screen" alt="Current virtual framebuffer. Operators can tap controls." hidden aria-disabled="true"><div id="screen-tools"><button id="refresh" disabled>Refresh</button><button id="live" disabled aria-pressed="false">Live view: off</button><button id="expand" disabled>Expand screen</button></div><small id="frame-status" role="status" aria-live="off">No frame</small><p class="display-caption chart-hide">A real virtual framebuffer, not a Windows desktop or phone camera. Shared fleet has no native OS or shell access.</p>
 <div class="pointer-mode chart-hide"><label for="pointer-mode">Pointer</label><select id="pointer-mode"><option value="tap">Tap / click</option><option value="move">Move cursor</option><option value="select">Drag select text</option></select></div>
 <div class="keyrow chart-hide"><button id="focus-editor" disabled>Editor</button><button id="focus-console" disabled>Console</button><button id="scroll-up" disabled>Scroll up</button><button id="scroll-down" disabled>Scroll down</button></div>
 <small class="chart-hide" id="workspace-info">No workspace state</small><label class="chart-hide" for="text">Keyboard input</label><input class="chart-hide" id="text" maxlength="180" enterkeyhint="send" autocomplete="off" autocapitalize="off"><button id="type" class="primary chart-hide" disabled>Send text</button><div class="keyrow chart-hide"><button id="key-home" disabled>Home</button><button id="key-left" disabled>←</button><button id="key-right" disabled>→</button><button id="key-end" disabled>End</button><button id="key-back" disabled>⌫</button><button id="key-delete" disabled>Delete</button><button id="key-all" disabled>Select all</button><button id="key-tab" disabled>Tab</button><button id="key-escape" disabled>Esc</button></div></section><section class="chart-hide"><small class="side-label">Persistent seat</small><h2>Memory & notes</h2><label for="note">Private note</label><input id="note" maxlength="2000"><button id="save" disabled>Save note</button><button id="recall" disabled>Recall notes</button><pre id="notes" aria-live="polite"></pre></section></div></main><script>
-"use strict";const e=id=>document.getElementById(id);let token="",role="",busy=false,epoch=0,url="",scope="",lastOp="",pending=false,live=false,timer=null,frameReady=false,frameWidth=0,frameHeight=0,workspace=false,gesture=null,tapIntent=null,sessionLabel="",lifecycle=0,frameTicket=0,workTicket=0,resumeRefresh=false,suspended=Boolean(document.hidden),chartContract=null,chartCatalog=null,chartSequence=0,chartAsset="",chartIdentity=null,chartNeedsCatalog=false,chartPaused=false,chartAuthBlocked=false,chartBackoffUntil=0,guardedInput=false,guardSeat="",frameGuard=null,guardTimer=null;
+"use strict";const e=id=>document.getElementById(id);let token="",role="",busy=false,epoch=0,url="",scope="",lastOp="",pending=false,journalFull=false,live=false,timer=null,frameReady=false,frameWidth=0,frameHeight=0,workspace=false,gesture=null,tapIntent=null,sessionLabel="",lifecycle=0,frameTicket=0,workTicket=0,resumeRefresh=false,suspended=Boolean(document.hidden),chartContract=null,chartCatalog=null,chartSequence=0,chartAsset="",chartIdentity=null,chartNeedsCatalog=false,chartPaused=false,chartAuthBlocked=false,chartBackoffUntil=0,guardedInput=false,compactFrame=false,guardSeat="",frameGuard=null,guardTimer=null;
 const actions={"focus-editor":{action:"focus",target:"Field"},"focus-console":{action:"focus",target:"Console"},"scroll-up":{action:"scroll",lines:5},"scroll-down":{action:"scroll",lines:-5},"key-home":{action:"key",key:"Home"},"key-left":{action:"key",key:"ArrowLeft"},"key-right":{action:"key",key:"ArrowRight"},"key-end":{action:"key",key:"End"},"key-back":{action:"key",key:"Backspace"},"key-delete":{action:"key",key:"Delete"},"key-all":{action:"key",key:"SelectAll"},"key-tab":{action:"key",key:"Tab"},"key-escape":{action:"key",key:"Escape"}};
 function visible(){return !document.hidden&&!suspended;}
 const GESTURE_WINDOW_MS=10000,TAP_WINDOW_MS=1000,TOUCH_TAP_MAX_MS=400;
@@ -33,13 +34,56 @@ function holdVirtualQuota(seconds){
  virtualQuotaTimer=setTimeout(tick,quotaRemaining());controls();
 }
 
-function inputReady(){return visible()&&frameReady&&role==="operator"&&!busy&&!pending&&!quotaActive()&&(!guardedInput||(frameGuard&&performance.now()<frameGuard.deadline));}
+function inputReady(){return visible()&&frameReady&&role==="operator"&&!busy&&!pending&&!journalFull&&!quotaActive()&&(!guardedInput||(frameGuard&&performance.now()<frameGuard.deadline));}
 function clearGuard(){if(guardTimer!==null)clearTimeout(guardTimer);guardTimer=null;frameGuard=null;}
 function expireGuard(){clearGuard();frameTicket++;frameReady=false;clearGesture();e("frame-status").textContent="Frame input expired · Refresh to resume";controls();}
 function setGuard(guard,deadline){clearGuard();frameGuard={id:guard.id,deadline};guardTimer=setTimeout(expireGuard,Math.max(0,deadline-performance.now()));}
 function clearGesture(){const previous=gesture;gesture=null;tapIntent=null;if(previous?.mode==="select"){const screen=e("screen");try{if(screen.hasPointerCapture?.(previous.pointerId))screen.releasePointerCapture(previous.pointerId);}catch(_){/* native pointer may already be canceled */}}}
-function controls(){for(const id of [...Object.keys(actions),"pointer-mode"])e(id).disabled=!workspace||!inputReady();for(const id of ["refresh","recall"])e(id).disabled=busy||!role||!visible()||quotaActive();e("type").disabled=!inputReady();e("save").disabled=busy||role!=="operator"||pending||quotaActive();for(const id of ["text","note"])e(id).disabled=pending||connecting||role!=="operator";e("recover").disabled=busy||role!=="operator"||!lastOp||quotaActive();e("connect").disabled=busy;e("live").disabled=!role;e("expand").disabled=!frameReady||!visible();e("screen").setAttribute("aria-disabled",String(!inputReady()));if(role==="chart"){e("recall").disabled=true;for(const id of ["chart-market","chart-interval","chart-catalog-refresh","chart-search"])e(id).disabled=busy||!visible();e("chart-market").disabled ||=chartCatalog?.status!=="fresh";}}
-function invalidateFrame(label){lifecycle++;frameTicket++;frameReady=false;clearGuard();clearGesture();if(role==="chart")e("screen").hidden=true;if(role)e("frame-status").textContent=label;controls();}
+// Receipt history is a separate read-only view. It never changes the active
+// pending operation, saved draft, frame authority or recovery target.
+let historyRows=[],historyStale=false;
+function historyId(id){return typeof id==="string"&&/^[a-zA-Z0-9_.:-]{1,128}$/.test(id);}
+function clearHistory(){
+ historyRows=[];historyStale=false;e("history-panel").hidden=true;e("history-toggle").setAttribute("aria-expanded","false");
+ e("history-select").textContent="";e("history-select").value="";e("history-status").textContent="";e("history-receipt").textContent="";
+}
+function historyControls(){
+ const available=role==="operator"&&!connecting,opened=available&&!e("history-panel").hidden;
+ e("history-toggle").disabled=!available||busy||!visible();
+ e("history-refresh").disabled=!opened||busy||!visible()||quotaActive();
+ e("history-select").disabled=!opened||busy||historyRows.length===0||!visible();
+ e("history-inspect").disabled=!opened||busy||!visible()||quotaActive()||!historyRows.some(row=>row.id===e("history-select").value);
+}
+function historyLabel(row){
+ const status=row.state==="uncertain"?"Outcome uncertain":(row.http_status!==null?"Committed · HTTP "+row.http_status:"Committed");
+ const when=row.started_ns?new Date(row.started_ns/1000000).toLocaleString():"";
+ return status+" · "+row.id+(when?" · "+when:"");
+}
+function renderHistory(){
+ if(role!=="operator"||e("history-panel").hidden)return;
+ const select=e("history-select"),selected=select.value;
+ select.textContent="";
+ for(const row of historyRows){
+  const option=document.createElement("option");option.value=row.id;option.textContent=historyLabel(row);select.appendChild(option);
+ }
+ if(historyRows.some(row=>row.id===selected))select.value=selected;
+ e("history-status").textContent=historyStale?"History snapshot needs refresh · existing entries retained":historyRows.length?"Showing "+historyRows.length+" recent recorded actions · refresh to check for changes":"No recorded actions for this seat and principal";
+ historyControls();
+}
+function setHistory(data){
+ const seen=new Set();
+ historyRows=data.recent.slice(0,20).filter(row=>row&&historyId(row.id)&&["committed","uncertain"].includes(row.state)&&!seen.has(row.id)&&seen.add(row.id)).map(row=>({
+   id:row.id,state:row.state,started_ns:Number.isFinite(row.started_ns)&&Math.abs(row.started_ns/1000000)<=8640000000000000?row.started_ns:0,
+   http_status:Number.isInteger(row.http_status)&&row.http_status>=100&&row.http_status<=599?row.http_status:null
+ }));
+ historyStale=false;e("history-receipt").textContent="";renderHistory();
+}
+function markHistoryStale(){
+ historyStale=true;e("history-receipt").textContent="";if(!e("history-panel").hidden)e("history-status").textContent="History snapshot needs refresh · existing entries retained";
+}
+function controls(){if(role==="operator"&&journalFull)e("status").textContent="Seat journal full · drafts retained · contact owner or switch seats";for(const id of [...Object.keys(actions),"pointer-mode"])e(id).disabled=!workspace||!inputReady();for(const id of ["refresh","recall"])e(id).disabled=busy||!role||!visible()||quotaActive();e("type").disabled=!inputReady();e("save").disabled=busy||role!=="operator"||pending||journalFull||quotaActive();for(const id of ["text","note"])e(id).disabled=pending||connecting||role!=="operator";e("recover").disabled=busy||role!=="operator"||!lastOp||quotaActive();e("connect").disabled=busy;e("live").disabled=!role;e("expand").disabled=!frameReady||!visible();e("screen").setAttribute("aria-disabled",String(!inputReady()));historyControls();if(role==="chart"){e("recall").disabled=true;for(const id of ["chart-market","chart-interval","chart-catalog-refresh","chart-search"])e(id).disabled=busy||!visible();e("chart-market").disabled ||=chartCatalog?.status!=="fresh";}}
+let decodedGuardedDisplay=null;
+function invalidateFrame(label){decodedGuardedDisplay=null;lifecycle++;frameTicket++;frameReady=false;clearGuard();clearGesture();if(role==="chart")e("screen").hidden=true;if(role)e("frame-status").textContent=label;controls();}
 function frameCurrent(n,g,t){return n===epoch&&g===lifecycle&&t===frameTicket&&visible()&&!!role;}
 // Bound the general Fleet transport without changing chart scheduling or native APIs.
 // A timed-out mutation is uncertain, never an invitation to replay.
@@ -48,16 +92,16 @@ function cancelVirtualRequests(){
  for(const req of virtualRequests){clearTimeout(req.timer);req.controller.abort();}
  virtualRequests.clear();
 }
-function blockVirtualAuth(){
+function blockVirtualAuth(reason="credential"){
  // Only a current authenticated virtual session reaches here. Retain any
  // exact pending receipt and unsent drafts in their existing scoped handoff.
- const unresolved=pending;stashDrafts();epoch++;workTicket++;busy=false;connecting=false;
- cancelVirtualRequests();resetVirtualQuota();stopLive();invalidateFrame("Session authorization expired · input paused");
- token="";role="";scope="";lastOp="";pending=false;guardedInput=false;guardSeat="";sessionLabel="";
+ const unresolved=pending,writer=reason==="writer";stashDrafts();clearHistory();epoch++;workTicket++;busy=false;connecting=false;
+ cancelVirtualRequests();resetVirtualQuota();stopLive();invalidateFrame(writer?"Seat writer changed · input paused":"Session authorization expired · input paused");
+ token="";role="";scope="";lastOp="";pending=false;guardedInput=false;compactFrame=false;guardSeat="";sessionLabel="";
  resetFrame();e("notes").textContent="";e("session-info").textContent="No authenticated session";
- e("frame-status").textContent="Session authorization expired · screen hidden";
+ e("frame-status").textContent=writer?"Seat writer changed · screen hidden":"Session authorization expired · screen hidden";
  e("operation").textContent=unresolved?"Pending action retained · reconnect to recover its receipt":"";
- e("status").textContent="Credential expired or revoked · reconnect required";controls();
+ e("status").textContent=writer?"Seat writer changed · reconnect to the current host":"Credential expired or revoked · reconnect required";controls();
 }
 async function api(path,body){
  const requestEpoch=epoch,requestToken=token,virtual=role!=="chart",mutation=Boolean(body?.operation_id);
@@ -80,6 +124,7 @@ async function api(path,body){
    throw err;
   }
   if(currentQuota())holdVirtualQuota(data.retry_after_seconds);
+  if(virtual&&!mutation&&res.status===409&&data.code==="seat_writer_superseded"&&requestEpoch===epoch&&requestToken===token&&!connecting&&(role==="operator"||role==="observer"))blockVirtualAuth("writer");
   if((!res.ok||data.ok===false)&&!(data.operation?.state==="committed"&&data.receipt?.id))throw Object.assign(Error(data.error||"Request refused"),{httpStatus:res.status,code:data.code,retryAfter:data.retry_after_seconds,admission:virtual&&mutation?data.admission:undefined});
   return data;
  }catch(err){
@@ -131,39 +176,75 @@ function retain(id, unresolved){sessionStorage.setItem(scope,JSON.stringify({id,
 function restoreOperation(){const raw=sessionStorage.getItem(scope);if(!raw)return {id:"",pending:false};try{const d=JSON.parse(raw);if(d&&typeof d.id==="string"&&typeof d.pending==="boolean")return d;}catch(_){}return {id:raw,pending:true};}
 async function discover(n){const local=restoreOperation(), data=await api("/v1/vcomp/operation?recent=1");if(n!==epoch)return;
 if(!Array.isArray(data.recent))throw Error("Receipt discovery unavailable");
-const id=local.pending?local.id:(data.unresolved_id||local.id||data.recent[0]?.id||"");
+setHistory(data);const id=local.pending?local.id:(data.unresolved_id||local.id||data.recent[0]?.id||"");
 if(id){retain(id,Boolean(local.pending||data.unresolved_id));e("operation").textContent=pending?"Action "+id+" · verify receipt before retrying":"Last action "+id+" · recover its receipt";}}
 function admissionNotStarted(err,id,path){
  const proof=err.admission;
- const reason=err.httpStatus===401?"credential":err.httpStatus===429?"quota":null;
+ const reason=err.httpStatus===401?"credential":err.httpStatus===429?"quota":err.httpStatus===507&&err.code==="operation_archive_capacity"?"storage":err.httpStatus===409&&err.code==="seat_writer_superseded"?"writer":null;
  return !!reason&&proof?.schema==="vlaptop.operation-admission.v1"&&proof.operation_id===id&&proof.path===path&&proof.state==="not_started"&&proof.reason===reason;
 }
 function restorePriorReceipt(prior){
  pendingDraft=null;
  if(prior){retain(prior,false);}else{sessionStorage.removeItem(scope);lastOp="";pending=false;}
 }
-async function mutate(path,body,n,draft=null){if(pending)throw Error("Recover the unresolved action before another mutation");if(quotaActive())throw Error("Host quota paused; wait for reset");
+async function mutate(path,body,n,draft=null){if(pending)throw Error("Recover the unresolved action before another mutation");if(journalFull)throw Error("Seat journal full · drafts retained · contact owner or switch seats");if(quotaActive())throw Error("Host quota paused; wait for reset");
  const prior=lastOp;
 if(guardedInput&&["/v1/screen/touch","/v1/screen/type","/v2/seat/control"].includes(path)){
  if(!frameReady||!frameGuard||performance.now()>=frameGuard.deadline||!visible()){expireGuard();throw Error("Refresh the virtual screen before input");}
  body={...body,frame_guard:frameGuard.id};clearGuard();frameReady=false;frameTicket++;clearGesture();
 }
-const id=crypto.randomUUID();retain(id,true);pendingDraft=draft?{...draft,id,epoch:n,scope}:null;controls();e("operation").textContent="Action "+id+" · awaiting receipt";
+const id=crypto.randomUUID();retain(id,true);markHistoryStale();pendingDraft=draft?{...draft,id,epoch:n,scope}:null;controls();e("operation").textContent="Action "+id+" · awaiting receipt";
 try{const d=await api(path,{...body,operation_id:id});if(n!==epoch)return;if(!d.operation||d.operation.id!==id||d.operation.state!=="committed"||!d.receipt?.id)throw Error("Missing operation acknowledgement");retain(id,false);settleDraft(id,d.ok!==false);e("operation").textContent="Action "+id+" · "+(d.ok===false?"committed refusal":"committed")+" · receipt "+d.receipt.id;if(d.code==="frame_guard_stale"){e("frame-status").textContent="Screen changed · input not applied · Refresh before another action";e("status").textContent=d.error;}return d;}
 catch(err){
  if(n===epoch){
   let refused=admissionNotStarted(err,id,path);
   if(refused){try{restorePriorReceipt(prior);}catch(_){refused=false;}}
   if(refused){
+   if(err.httpStatus===507)journalFull=true;
    e("operation").textContent=(prior?"Last action "+prior+" · recover its receipt · ":"")+"Action "+id+" not started · draft retained";
   }else e("operation").textContent="Action "+id+" · verify receipt before retrying";
-  if(err.httpStatus===401){blockVirtualAuth();if(refused)e("operation").textContent="Action "+id+" not started · reconnect to resume draft";}
+  if(err.httpStatus===401||(err.httpStatus===409&&err.code==="seat_writer_superseded")){blockVirtualAuth(err.httpStatus===409?"writer":"credential");if(refused)e("operation").textContent="Action "+id+" not started · reconnect to resume draft";}
  }
  throw err;
 }}
 e("recover").onclick=()=>work(async (n,g)=>{const id=lastOp,data=await api("/v1/vcomp/operation?id="+encodeURIComponent(id));if(n!==epoch)return;const o=data.operation,r=data.response;if(!o||o.id!==id)throw Error("Receipt identity mismatch");
 if(o.state==="committed"&&r?.receipt?.id){const wasPending=pending;const recent=await api("/v1/vcomp/operation?recent=1");if(n!==epoch)return;if(!Array.isArray(recent.recent))throw Error("Receipt discovery unavailable");if(wasPending)settleDraft(id,r.ok===true);if(recent.unresolved_id){retain(recent.unresolved_id,true);e("operation").textContent="Action "+lastOp+" · outcome uncertain; do not repeat";}else{retain(id,false);e("operation").textContent="Action "+id+" · "+(r.ok?"committed":"committed refusal")+" · receipt "+r.receipt.id;if(workspace){if(guardedInput){await frame(n,g);}else{const info=await api("/v1/vcomp/sense",{});if(n===epoch){updateWorkspace(info.workspace);e("status").textContent=sessionLabel;await frame(n,g);}}}}return;}
 retain(id,true);e("operation").textContent="Action "+id+" · outcome uncertain; do not repeat";});
+e("history-toggle").onclick=()=>{
+ if(role!=="operator"||connecting||busy||!visible())return;
+ const panel=e("history-panel");panel.hidden=!panel.hidden;e("history-toggle").setAttribute("aria-expanded",String(!panel.hidden));
+ if(!panel.hidden)renderHistory();historyControls();
+};
+e("history-select").onchange=()=>{e("history-receipt").textContent="";historyControls();};
+function currentHistory(n,g,s){return role==="operator"&&n===epoch&&g===lifecycle&&s===scope&&visible()&&!e("history-panel").hidden;}
+e("history-refresh").onclick=()=>{
+ if(e("history-refresh").disabled)return;
+ const s=scope;return work(async(n,g)=>{
+  try{
+   const data=await api("/v1/vcomp/operation?recent=1");
+   if(!currentHistory(n,g,s))return;
+   if(!Array.isArray(data.recent))throw Error("Receipt discovery unavailable");
+   setHistory(data);
+  }catch(err){if(currentHistory(n,g,s)){markHistoryStale();e("history-status").textContent="History unavailable · refresh after reconnection";}throw err;}
+ });
+};
+e("history-inspect").onclick=()=>{
+ if(e("history-inspect").disabled)return;
+ const id=e("history-select").value,s=scope;
+ if(!historyRows.some(row=>row.id===id))return;
+ return work(async(n,g)=>{
+  e("history-receipt").textContent="Reading exact receipt…";
+  try{
+   const data=await api("/v1/vcomp/operation?id="+encodeURIComponent(id));
+   if(!currentHistory(n,g,s)||e("history-select").value!==id)return;
+   const o=data.operation,r=data.response;
+   if(!o||o.id!==id||!["committed","uncertain"].includes(o.state))throw Error("Receipt identity mismatch");
+   if(o.state==="uncertain"){e("history-receipt").textContent="Action "+id+" · outcome uncertain · do not repeat";return;}
+   if(typeof r?.receipt?.id!=="string"||!historyId(r.receipt.id)||typeof r.ok!=="boolean")throw Error("Receipt acknowledgement unavailable");
+   e("history-receipt").textContent="Action "+id+" · "+(r.ok?"committed":"committed refusal")+" · receipt "+r.receipt.id;
+  }catch(err){if(currentHistory(n,g,s))e("history-receipt").textContent="Exact receipt unavailable · no action sent";throw err;}
+ });
+};
 function stopLive(){live=false;resumeRefresh=false;clearTimeout(timer);timer=null;e("live").textContent="Live view: off";e("live").setAttribute("aria-pressed","false");}
 function holdLiveForGesture(){
  const now=gestureNow();if(gesture){const elapsed=now-gesture.startedAt;if(elapsed>=0&&elapsed<GESTURE_WINDOW_MS)return true;clearGesture();}
@@ -172,9 +253,9 @@ function holdLiveForGesture(){
 }
 function scheduleLive(){clearTimeout(timer);timer=null;if(!live||!role||!visible()||resumeRefresh||(role==="chart"&&(chartPaused||chartAuthBlocked)))return;const g=lifecycle,n=epoch;timer=setTimeout(async()=>{timer=null;if(!live||!role||!visible()||g!==lifecycle||n!==epoch)return;if(!busy&&!quotaActive()&&!holdLiveForGesture())await work(frame);if(g===lifecycle&&n===epoch)scheduleLive();},role==="chart"?Math.min(2147483647,Math.max(1500,chartBackoffUntil-Date.now())):Math.max(1500,quotaRemaining()));}
 function startResume(){if(!resumeRefresh||busy||!live||!role||!visible())return;resumeRefresh=false;if(quotaActive()){quotaLabel();scheduleLive();return;}if(role==="chart"&&(chartPaused||chartAuthBlocked||Date.now()<chartBackoffUntil)){scheduleLive();return;}const n=epoch,g=lifecycle;void work(frame).finally(()=>{if(n===epoch&&g===lifecycle)scheduleLive();});}
-function suspendView(){suspended=true;resumeRefresh=false;clearTimeout(timer);timer=null;invalidateFrame("Frame stale · app hidden · input paused");}
+function suspendView(){suspended=true;resumeRefresh=false;if(role==="operator")markHistoryStale();clearTimeout(timer);timer=null;invalidateFrame("Frame stale · app hidden · input paused");}
 function resumeView(){if(document.hidden){suspendView();return;}suspended=false;clearTimeout(timer);timer=null;invalidateFrame(live?"Frame stale · refreshing · input paused":"Frame stale after return · Refresh to resume input");resumeRefresh=live&&!!role;if(quotaActive())quotaLabel();startResume();}
-function resetFrame(){frameReady=false;workspace=false;clearGuard();clearGesture();frameWidth=frameHeight=0;e("screen-panel").classList.remove("expanded");e("expand").textContent="Expand screen";if(url)URL.revokeObjectURL(url);url="";e("screen").hidden=true;e("screen").removeAttribute("src");e("frame-status").textContent="No frame";e("workspace-info").textContent="No workspace state";}
+function resetFrame(){decodedGuardedDisplay=null;frameReady=false;workspace=false;clearGuard();clearGesture();frameWidth=frameHeight=0;e("screen-panel").classList.remove("expanded");e("expand").textContent="Expand screen";if(url)URL.revokeObjectURL(url);url="";e("screen").hidden=true;e("screen").removeAttribute("src");e("frame-status").textContent="No frame";e("workspace-info").textContent="No workspace state";}
 function chartReset(){if(chartContract){document.body.classList.remove("chart-view");e("chart-workbench").hidden=true;e("chart-search").value="";}chartContract=null;chartCatalog=null;chartSequence=0;chartAsset="";chartIdentity=null;chartNeedsCatalog=false;chartPaused=false;chartAuthBlocked=false;chartBackoffUntil=0;}
 function scoped(d,schema){const c=chartContract;return d.schema===schema&&c&&d.account===c.account&&d.seat===c.seat&&d.principal===c.principal&&d.trade_authority===false;}
 function chartIdentityOf(row,cat){if(!row||!row.chart_requestable)return null;return JSON.stringify([row.id,row.symbol,row.kind,[...row.venues].sort(),row.reported_solana_mint??null,row.records_count??null,cat.mode,cat.scope,cat.quote]);}
@@ -214,22 +295,33 @@ e("chart-search").oninput=()=>{if(chartCatalog)chartOptions();};
 e("chart-market").onchange=()=>{const asset=e("chart-market").value;if(chartAuthBlocked||!chartPick(asset))return;return work(frame);};
 e("chart-interval").onchange=()=>work(frame);
 e("chart-catalog-refresh").onclick=()=>work(async(n,g)=>{if(role==="chart"&&!chartAuthBlocked&&Date.now()>=chartBackoffUntil&&await chartLoad(n,g)&&n===epoch&&g===lifecycle)await frame(n,g);});
-async function frame(n,g=lifecycle){if(n!==epoch||g!==lifecycle||!visible()||!role||quotaActive())return false;const t=++frameTicket;frameReady=false;clearGuard();clearGesture();controls();const started=guardedInput?performance.now():0;try{const data=role==="chart"?await chartFrame(n,g,t):await api("/v1/screen/see",{which:"machine",...(guardedInput?{guarded_input:true}:{})});if(!data||!frameCurrent(n,g,t))return false;
+async function frame(n,g=lifecycle){if(n!==epoch||g!==lifecycle||!visible()||!role||quotaActive())return false;const t=++frameTicket;frameReady=false;clearGuard();clearGesture();controls();const started=guardedInput?performance.now():0;try{const data=role==="chart"?await chartFrame(n,g,t):await api("/v1/screen/see",{which:"machine",...(guardedInput?{guarded_input:true}:{}),...(compactFrame?{compact_frame:true}:{})});if(!data||!frameCurrent(n,g,t))return false;
 const w=Number(data.frame?.w),h=Number(data.frame?.h);if(!Number.isFinite(w)||!Number.isFinite(h)||w<=0||h<=0)throw Error("Invalid frame geometry");
 const bytes=Uint8Array.from(atob(data.jpeg_b64),x=>x.charCodeAt(0));
 let guard=null,deadline=0;
 if(guardedInput){guard=data.frame_guard;if(!guard||guard.schema!=="vlaptop.frame-guard.v1"||guard.seat!==guardSeat||!/^[a-f0-9]{32}$/.test(guard.id)||!Number.isSafeInteger(guard.revision)||!Number.isFinite(guard.ttl_seconds)||guard.ttl_seconds<=0||guard.ttl_seconds>30||!/^[a-f0-9]{64}$/.test(guard.image_sha256)||data.workspace?.schema!=="vlaptop.workspace.v1"||!crypto.subtle)throw Error("Guarded virtual frame unavailable");
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");if(!frameCurrent(n,g,t))return false;if(hash!==guard.image_sha256)throw Error("Virtual frame digest mismatch");deadline=started+guard.ttl_seconds*1000;if(performance.now()>=deadline){expireGuard();return false;}}
-const next=URL.createObjectURL(new Blob([bytes],{type:"image/jpeg"}));const image=e("screen");const previous=url;url=next;image.style.aspectRatio=w+"/"+h;image.src=next;image.hidden=role==="chart";
-try{await image.decode();}catch(err){if(frameCurrent(n,g,t)){if(url===next){URL.revokeObjectURL(next);url="";image.hidden=true;image.removeAttribute("src");}throw Error("Unable to decode virtual display");}return false;}
-finally{if(previous)URL.revokeObjectURL(previous);}
-if(!frameCurrent(n,g,t))return false;if(guardedInput&&performance.now()>=deadline){expireGuard();return false;}image.hidden=false;frameWidth=w;frameHeight=h;frameReady=true;if(guardedInput){setGuard(guard,deadline);updateWorkspace(data.workspace);}if(role==="chart"){chartSequence=data.sequence;e("frame-status").textContent=(data.catalog_mode==="fixture"?"FIXTURE / ":"")+data.asset+" · Frame "+data.sequence+" · "+(data.intervals?data.intervals.map(p=>p.interval+" "+p.status+" / "+(p.closed_through||"unavailable")).join(" · "):data.status+" / "+(data.closed_through||"unavailable"))+" · "+data.snapshot_sha256.slice(0,12);}else e("frame-status").textContent=w+" × "+h+" · updated "+new Date().toLocaleTimeString()+(guardedInput?" · frame-bound input":"");if(sessionLabel)e("status").textContent=sessionLabel;return true;
+const image=e("screen");
+ // Pixel reuse is display-only. A new request always invalidates the old
+ // input guard and verifies the new bytes, seat, geometry, TTL and workspace
+ // above. Never reuse a chart, unguarded legacy frame or different lifecycle.
+ const reused=guardedInput&&decodedGuardedDisplay?.epoch===n&&decodedGuardedDisplay.lifecycle===g&&decodedGuardedDisplay.digest===guard.image_sha256&&decodedGuardedDisplay.w===w&&decodedGuardedDisplay.h===h&&decodedGuardedDisplay.url===url&&!!url&&image.getAttribute("src")===url&&!image.hidden&&image.complete&&image.naturalWidth===w&&image.naturalHeight===h;
+ if(!reused){
+  decodedGuardedDisplay=null;
+  const next=URL.createObjectURL(new Blob([bytes],{type:"image/jpeg"}));const previous=url;url=next;image.style.aspectRatio=w+"/"+h;image.src=next;image.hidden=role==="chart";
+  try{await image.decode();}catch(err){if(frameCurrent(n,g,t)){if(url===next){URL.revokeObjectURL(next);url="";image.hidden=true;image.removeAttribute("src");}throw Error("Unable to decode virtual display");}return false;}
+  finally{if(previous)URL.revokeObjectURL(previous);}
+ }
+ if(!frameCurrent(n,g,t))return false;if(guardedInput&&performance.now()>=deadline){expireGuard();return false;}
+ if(guardedInput&&(image.naturalWidth!==w||image.naturalHeight!==h)){decodedGuardedDisplay=null;throw Error("Virtual display geometry mismatch");}
+ image.hidden=false;frameWidth=w;frameHeight=h;frameReady=true;
+ if(guardedInput){decodedGuardedDisplay={epoch:n,lifecycle:g,digest:guard.image_sha256,w,h,url};setGuard(guard,deadline);updateWorkspace(data.workspace);}if(role==="chart"){chartSequence=data.sequence;e("frame-status").textContent=(data.catalog_mode==="fixture"?"FIXTURE / ":"")+data.asset+" · Frame "+data.sequence+" · "+(data.intervals?data.intervals.map(p=>p.interval+" "+p.status+" / "+(p.closed_through||"unavailable")).join(" · "):data.status+" / "+(data.closed_through||"unavailable"))+" · "+data.snapshot_sha256.slice(0,12);}else e("frame-status").textContent=w+" × "+h+" · updated "+new Date().toLocaleTimeString()+(guardedInput?" · frame-bound input":"");if(sessionLabel)e("status").textContent=sessionLabel;return true;
 }catch(err){if(frameCurrent(n,g,t)){if(role==="chart"){e("screen").hidden=true;}else e("frame-status").textContent="Frame unavailable · touch paused · image stale";throw err;}return false;}finally{if(n===epoch)controls();}}
 
 async function work(fn){if(busy)return;const n=epoch,g=lifecycle,id=++workTicket;busy=true;controls();try{await fn(n,g);}catch(err){if(n===epoch&&g===lifecycle){if(role==="chart")chartError(err);if(quotaActive())quotaLabel();else e("status").textContent=err.message;}}finally{if(id===workTicket&&n===epoch){busy=false;controls();startResume();}}}
-e("connect").onclick=()=>{if(busy)return;resetVirtualQuota();stashDrafts();connecting=true;epoch++;invalidateFrame("Connecting · input paused");return work(async (n,g)=>{token=e("token").value.trim();e("token").value="";role="";scope="";lastOp="";pending=false;pendingDraft=null;guardedInput=false;guardSeat="";e("operation").textContent="";stopLive();resetFrame();chartReset();e("notes").textContent="";sessionLabel="";e("session-info").textContent="No authenticated session";e("status").textContent="Connecting · verifying session";try{const s=await api("/v2/session");if(n!==epoch)return;role=s.role;scope="vlaptop-operation:"+s.seat+":"+s.principal;if(draftHandoff&&(role!=="operator"||scope!==draftHandoff.scope))draftHandoff=null;guardedInput=role==="operator"&&s.frame_guard==="vlaptop.frame-guard.v1";guardSeat=s.seat;if(role==="operator")await discover(n);else if(role==="chart")await chartConnect(s,n,g);if(n!==epoch)return;sessionLabel=s.principal+" · "+role;e("status").textContent=sessionLabel;e("session-info").textContent="Seat "+s.seat+" · "+(s.expires?"expires "+new Date(s.expires*1000).toLocaleString():"authenticated")+" · "+(s.execution==="disabled"?"shell disabled":"shared fleet");await frame(n,g);
-if(s.surface==="virtual-framebuffer"&&!guardedInput){const info=await api("/v1/vcomp/sense",{});if(n!==epoch)return;updateWorkspace(info.workspace);}if(n===epoch)restoreDraftHandoff();}catch(err){if(n===epoch){token="";role="";scope="";clearDraftFields();resetFrame();chartReset();e("session-info").textContent="No authenticated session";}throw err;}finally{if(n===epoch)connecting=false;}});};
-e("disconnect").onclick=()=>{epoch++;workTicket++;cancelVirtualRequests();resetVirtualQuota();busy=false;connecting=false;draftHandoff=null;invalidateFrame("Disconnected");token="";role="";scope="";lastOp="";pending=false;pendingDraft=null;guardedInput=false;guardSeat="";e("operation").textContent="";e("token").value="";clearDraftFields();e("notes").textContent="";stopLive();resetFrame();chartReset();e("session-info").textContent="No authenticated session";sessionLabel="";e("status").textContent="Disconnected";controls();};
+e("connect").onclick=()=>{if(busy)return;resetVirtualQuota();journalFull=false;stashDrafts();clearHistory();connecting=true;epoch++;invalidateFrame("Connecting · input paused");return work(async (n,g)=>{token=e("token").value.trim();e("token").value="";role="";scope="";lastOp="";pending=false;pendingDraft=null;guardedInput=false;compactFrame=false;guardSeat="";e("operation").textContent="";stopLive();resetFrame();chartReset();e("notes").textContent="";sessionLabel="";e("session-info").textContent="No authenticated session";e("status").textContent="Connecting · verifying session";try{const s=await api("/v2/session");if(n!==epoch)return;role=s.role;scope="vlaptop-operation:"+s.seat+":"+s.principal;if(draftHandoff&&(role!=="operator"||scope!==draftHandoff.scope))draftHandoff=null;guardedInput=role==="operator"&&s.frame_guard==="vlaptop.frame-guard.v1";guardSeat=s.seat;compactFrame=s.surface==="virtual-framebuffer"&&s.compact_frame==="vlaptop.compact-frame.v1";if(role==="operator")await discover(n);else if(role==="chart")await chartConnect(s,n,g);if(n!==epoch)return;sessionLabel=s.principal+" · "+role;e("status").textContent=sessionLabel;e("session-info").textContent="Seat "+s.seat+" · "+(s.expires?"expires "+new Date(s.expires*1000).toLocaleString():"authenticated")+" · "+(s.execution==="disabled"?"shell disabled":"shared fleet");await frame(n,g);
+if(s.surface==="virtual-framebuffer"&&!guardedInput){const info=await api("/v1/vcomp/sense",{});if(n!==epoch)return;updateWorkspace(info.workspace);}if(n===epoch)restoreDraftHandoff();}catch(err){if(n===epoch){token="";role="";scope="";clearHistory();clearDraftFields();resetFrame();chartReset();e("session-info").textContent="No authenticated session";}throw err;}finally{if(n===epoch)connecting=false;}});};
+e("disconnect").onclick=()=>{journalFull=false;clearHistory();epoch++;workTicket++;cancelVirtualRequests();resetVirtualQuota();busy=false;connecting=false;draftHandoff=null;invalidateFrame("Disconnected");token="";role="";scope="";lastOp="";pending=false;pendingDraft=null;guardedInput=false;compactFrame=false;guardSeat="";e("operation").textContent="";e("token").value="";clearDraftFields();e("notes").textContent="";stopLive();resetFrame();chartReset();e("session-info").textContent="No authenticated session";sessionLabel="";e("status").textContent="Disconnected";controls();};
 e("refresh").onclick=()=>work(async (n,g)=>{const ready=await frame(n,g);if(ready&&n===epoch&&g===lifecycle&&workspace&&!guardedInput){const info=await api("/v1/vcomp/sense",{});if(n===epoch&&g===lifecycle){updateWorkspace(info.workspace);e("status").textContent=sessionLabel;}}});
 e("live").onclick=()=>{if(!role)return;if(live){stopLive();return;}if(role==="chart"&&(chartPaused||chartAuthBlocked))return;live=true;e("live").textContent="Live view: on";e("live").setAttribute("aria-pressed","true");if(!frameReady&&visible()){resumeRefresh=true;startResume();}else scheduleLive();};
 document.addEventListener("visibilitychange",()=>{if(document.hidden)suspendView();else resumeView();});
